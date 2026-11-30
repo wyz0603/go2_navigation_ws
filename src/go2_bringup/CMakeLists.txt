@@ -49,4 +49,9 @@ install(DIRECTORY launch config
 install(PROGRAMS scripts/jie_go2_navigation.py scripts/obstacle_height_filter.py
   DESTINATION lib/${PROJECT_NAME})
 
+if(BUILD_TESTING)
+  find_package(ament_cmake_pytest REQUIRED)
+  ament_add_pytest_test(test_terrain_filter tests/test_terrain_filter.py)
+endif()
+
 ament_package()

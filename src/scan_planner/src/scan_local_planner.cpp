@@ -25,7 +25,11 @@ public:
   ScanLocalPlanner() : Node("scan_local_planner"), buffer_(get_clock()), listener_(buffer_) {
     world_ = declare_parameter<std::string>("world_frame", "world");
     base_ = declare_parameter<std::string>("base_frame", "base");
-    planner_.initParam(0.5, 1.0, 2.0);
+    const double max_speed = declare_parameter<double>("max_linear_speed", 0.6);
+    if (!std::isfinite(max_speed) || max_speed <= 0.0) {
+      throw std::invalid_argument("Require positive max_linear_speed");
+    }
+    planner_.initParam(max_speed, 1.0, 2.0);
     lookahead_ = declare_parameter<double>("lookahead_distance", 0.3);
     const double radius = declare_parameter<double>("robot_radius", 0.25);
     const double offset = declare_parameter<double>("footprint_offset", 0.15);
@@ -133,6 +137,7 @@ private:
       // The global planner samples free voxels above the support surface.
       // Keep their height changes while planning at the measured body height.
       const double height_offset = pose.z - path_->poses[nearest].pose.position.z;
+      const size_t global_nearest = nearest;
       std::vector<scan_planner::PathPoint> points{pose};
       double length = 0.0;
       constexpr double horizon = 3.0;
@@ -168,25 +173,31 @@ private:
           }
         }
       }
-      for (size_t i = nearest; i < path_->poses.size() && length < horizon; ++i) {
-        auto p = path_->poses[i].pose.position;
-        p.z += height_offset;
-        const auto previous = points.back();
-        const double dist = std::hypot(std::hypot(p.x - previous.x, p.y - previous.y), p.z - previous.z);
-        if (dist < 0.01) continue;
-        const double segment = std::min(dist, horizon - length);
-        // Keep a 5 cm reference spacing when the global route is already dense.
-        const int steps = std::max(1, static_cast<int>(std::ceil(segment / 0.05 - 1e-6)));
-        for (int j = 1; j <= steps; ++j) {
-          const double a = (segment / dist) * static_cast<double>(j) / steps;
-          scan_planner::PathPoint sample{};
-          sample.x = previous.x + a * (p.x - previous.x);
-          sample.y = previous.y + a * (p.y - previous.y);
-          sample.z = previous.z + a * (p.z - previous.z);
-          points.push_back(sample);
+      auto append_global = [&](std::vector<scan_planner::PathPoint> &reference,
+                               size_t begin, double length) {
+        for (size_t i = begin; i < path_->poses.size() && length < horizon; ++i) {
+          auto p = path_->poses[i].pose.position;
+          p.z += height_offset;
+          const auto previous = reference.back();
+          const double dist = std::hypot(std::hypot(p.x - previous.x, p.y - previous.y), p.z - previous.z);
+          if (dist < 0.01) continue;
+          const double segment = std::min(dist, horizon - length);
+          // Keep a 5 cm reference spacing when the global route is already dense.
+          const int steps = std::max(1, static_cast<int>(std::ceil(segment / 0.05 - 1e-6)));
+          for (int j = 1; j <= steps; ++j) {
+            const double a = (segment / dist) * static_cast<double>(j) / steps;
+            scan_planner::PathPoint sample{};
+            sample.x = previous.x + a * (p.x - previous.x);
+            sample.y = previous.y + a * (p.y - previous.y);
+            sample.z = previous.z + a * (p.z - previous.z);
+            reference.push_back(sample);
+          }
+          length += segment;
         }
-        length += segment;
-      }
+      };
+      append_global(points, nearest, length);
+      std::vector<scan_planner::PathPoint> global_reference{pose};
+      append_global(global_reference, global_nearest, 0.0);
       // Keep enough samples near the final goal for cubic optimization.
       while (points.size() < 5) points.push_back(points.back());
       const auto &st = sensor.transform.translation;
@@ -207,10 +218,21 @@ private:
       planner_.setGridMapPos(pose);
       planner_.setVelocity(Eigen::Vector3d(velocity_world.x(), velocity_world.y(), velocity_world.z()));
       planner_.setObstacles(obstacles);
+      if (!planner_.rotationIsCollisionFree(pose, pose.theta, pose.theta)) {
+        previous_route_.clear();
+        clearOutput("robot footprint is blocked by the current obstacle map"); return;
+      }
       std::vector<scan_planner::PathPoint> trajectory;
-      bool valid = false;
+      // Prefer the already-smoothed global route whenever live observations
+      // permit it. A cached detour must not keep pulling the robot off route.
+      bool valid = !near_goal && planner_.trajectoryIsCollisionFree(global_reference);
       std::vector<scan_planner::PathPoint> complete_route;
+      if (valid) {
+        complete_route = global_reference;
+        trajectory = scan_planner::PlannerInterface::trajectoryPrefix(global_reference, 1.5);
+      }
       for (double horizon_length : {3.0, 2.0, 1.2, 0.7}) {
+        if (valid) break;
         auto reference = scan_planner::PlannerInterface::trajectoryPrefix(points, horizon_length);
         if (reference.size() < 5) continue;
         planner_.setPathPoint(reference);
@@ -228,7 +250,8 @@ private:
       // Very short final segments can be degenerate for cubic optimization.
       // Validate the straight terminal segment and the complete final rotation.
       if (near_goal) {
-        trajectory = points;
+        trajectory = global_reference;
+        if (trajectory.size() == 1) trajectory.push_back(trajectory.front());
         const auto &q_goal = goal.orientation;
         const double goal_yaw = tf2::getYaw(tf2::Quaternion(q_goal.x, q_goal.y, q_goal.z, q_goal.w));
         valid = planner_.trajectoryIsCollisionFree(trajectory) &&
@@ -236,6 +259,9 @@ private:
           planner_.rotationIsCollisionFree(trajectory.back(), pose.theta, goal_yaw);
       }
       if (!valid) {
+        // Retry from the current global route on the next cycle rather than
+        // repeatedly optimizing an obsolete, now-blocked detour.
+        previous_route_.clear();
         clearOutput("trajectory rejected or no solution"); return;
       }
       if (!near_goal) {

@@ -102,6 +102,7 @@ jie_go2_navigation:
 
 scan_local_planner:
   ros__parameters:
+    max_linear_speed: 0.6
     use_sim_time: true
     world_frame: world
     base_frame: base

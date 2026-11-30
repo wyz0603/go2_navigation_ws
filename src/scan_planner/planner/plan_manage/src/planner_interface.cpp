@@ -1,7 +1,38 @@
 #include "planner_interface.h"
+#include <algorithm>
+#include <cmath>
 
 namespace scan_planner
 {
+    namespace {
+    std::vector<Eigen::Vector3d> uniformReference(
+        const std::vector<Eigen::Vector3d> &input, double spacing)
+    {
+        std::vector<Eigen::Vector3d> points;
+        for (const auto &p : input) {
+            if (!p.allFinite()) return {};
+            if (points.empty() || (p - points.back()).norm() > 1e-6) points.push_back(p);
+        }
+        if (points.size() < 2) return {};
+        std::vector<double> distances(points.size(), 0.0);
+        for (size_t i = 1; i < points.size(); ++i)
+            distances[i] = distances[i - 1] + (points[i] - points[i - 1]).norm();
+        const int intervals = std::max(4, static_cast<int>(std::ceil(distances.back() / spacing)));
+        std::vector<Eigen::Vector3d> result;
+        size_t segment = 1;
+        for (int i = 0; i <= intervals; ++i) {
+            const double distance = distances.back() * i / intervals;
+            while (segment + 1 < points.size() && distances[segment] < distance) ++segment;
+            const double ratio = (distance - distances[segment - 1]) /
+                (distances[segment] - distances[segment - 1]);
+            result.push_back(points[segment - 1] + ratio * (points[segment] - points[segment - 1]));
+        }
+        result.front() = points.front();
+        result.back() = points.back();
+        return result;
+    }
+    }  // namespace
+
 
     PlannerInterface::PlannerInterface()
     {
@@ -148,6 +179,12 @@ namespace scan_planner
             point_set.push_back(plan_pt);
         }
 
+        // B-spline knots represent uniform time intervals. Normalize spatial
+        // sampling so a dense global path cannot stretch the trajectory time
+        // while retaining a much larger measured start-velocity boundary.
+        point_set = uniformReference(point_set, pp_.ctrl_pt_dist);
+        if (point_set.size() < 5) return;
+
         start_pt[0] = _global_plan_traj_[0].x;
         start_pt[1] = _global_plan_traj_[0].y;
         start_pt[2] = _global_plan_traj_[0].z;
@@ -271,7 +308,10 @@ namespace scan_planner
                                         Eigen::Vector3d local_target_vel,vector<Eigen::Vector3d> point_set)
     {
         vector<Eigen::Vector3d> start_end_derivatives;
-        double ts = (start_pt - local_target_pt).norm() > 0.1 ? pp_.ctrl_pt_dist / pp_.max_vel_ * 1.2 : pp_.ctrl_pt_dist / pp_.max_vel_ * 5; // pp_.ctrl_pt_dist / pp_.max_vel_ is too tense, and will surely exceed the acc/vel limits
+        double reference_length = 0.0;
+        for (size_t i = 1; i < point_set.size(); ++i)
+            reference_length += (point_set[i] - point_set[i - 1]).norm();
+        double ts = std::max(0.02, reference_length / (point_set.size() - 1) / pp_.max_vel_ * 1.2);
         start_end_derivatives.push_back(start_vel);
         start_end_derivatives.push_back(local_target_vel);
         start_end_derivatives.push_back(start_acc);
@@ -280,6 +320,7 @@ namespace scan_planner
         Eigen::MatrixXd ctrl_pts;
         UniformBspline::parameterizeToBspline(ts, point_set, start_end_derivatives, ctrl_pts);
 
+        bspline_optimizer_rebound_->ref_pts_ = point_set;
         a_star_pathes_ = bspline_optimizer_rebound_->initControlPoints(ctrl_pts, true);
 
         static int vis_id = 0;

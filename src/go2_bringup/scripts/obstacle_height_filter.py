@@ -84,42 +84,50 @@ class TerrainSurfaceGrid:
         radius = int(math.ceil(self.availability_radius / self.resolution))
         target_z = base_z - clearance
         shape = (int(self.width + 2 * radius), int(self.height + 2 * radius))
-        # Unusually sparse maps can span too much memory; preserve the original
-        # sparse lookup in that case rather than allocating an enormous grid.
+        # Each traversable cell represents a support voxel, not a measured
+        # surface. Accept its vertical extent as well as sensor tolerance.
+        tolerance = max(tolerance, self.resolution * 0.5 + 1e-6)
         if shape[0] * shape[1] <= 4_000_000:
-            below = np.full(shape, -np.inf)
-            above = np.full(shape, np.inf)
-            terrain_xy = self.indices + radius
-            heights = self.points[:, 2]
-            lower = heights <= target_z
-            np.maximum.at(below, (terrain_xy[lower, 0], terrain_xy[lower, 1]), heights[lower])
-            np.minimum.at(above, (terrain_xy[~lower, 0], terrain_xy[~lower, 1]), heights[~lower])
-            window = 2 * radius + 1
-            below = ndimage.maximum_filter(below, size=window, mode='constant', cval=-np.inf)
-            above = ndimage.minimum_filter(above, size=window, mode='constant', cval=np.inf)
             query = indices + radius
             valid = ((query[:, 0] >= 0) & (query[:, 0] < shape[0]) &
                      (query[:, 1] >= 0) & (query[:, 1] < shape[1]))
             slots = np.flatnonzero(valid)
-            if len(slots):
+            if not len(slots):
+                return ground
+            # Match any nearby reachable support height. Choosing only the
+            # layer nearest the robot's current floor mislabels the next tread.
+            heights = np.round(self.points[:, 2], 6)
+            reachable = np.abs(heights - target_z) <= max_step
+            for height in np.unique(heights[reachable]):
+                layer = np.zeros(shape, dtype=bool)
+                xy = self.indices[reachable & (heights == height)] + radius
+                layer[xy[:, 0], xy[:, 1]] = True
+                layer = ndimage.maximum_filter(
+                    layer, size=2 * radius + 1, mode='constant', cval=False)
                 x, y = query[valid, 0], query[valid, 1]
-                low, high = below[x, y], above[x, y]
-                height = np.where(target_z - low <= high - target_z, low, high)
-                ground[slots] = (np.isfinite(height) & (np.abs(height - target_z) <= max_step) &
-                                 (np.abs(points[valid, 2] - height) <= tolerance))
+                ground[slots] |= layer[x, y] & (np.abs(points[valid, 2] - height) <= tolerance)
             return ground
+        # Preserve sparse lookup for maps too large to rasterize.
         for slot, (point, (x, y)) in enumerate(zip(points, indices)):
             nearby = []
             for dx in range(-radius, radius + 1):
                 for dy in range(-radius, radius + 1):
                     nearby.extend(self.cells.get((int(x + dx), int(y + dy)), ()))
-            if not nearby:
-                continue
-            height = min(nearby, key=lambda z: abs(z - target_z))
-            if (abs(height - target_z) <= max_step
-                    and abs(point[2] - height) <= tolerance):
-                ground[slot] = True
+            ground[slot] = any(
+                abs(height - target_z) <= max_step and abs(point[2] - height) <= tolerance
+                for height in nearby)
         return ground
+
+
+def terrain_from_traversable_marker(message, availability_radius):
+    # jie_path_node displays free-cell centers shifted down by 0.35 * resolution.
+    # The supporting occupied voxel is one full cell below that free cell.
+    # Marker scale.z is only display thickness and has no terrain meaning.
+    resolution = max(message.scale.x, 0.01)
+    points = np.array([(p.x, p.y, p.z - 0.65 * resolution)
+                       for p in message.points], dtype=float).reshape(-1, 3)
+    return TerrainSurfaceGrid(resolution, points, availability_radius)
+
 
 
 class ObstacleHeightFilter(Node):
@@ -176,14 +184,10 @@ class ObstacleHeightFilter(Node):
             return
         if message.type != Marker.CUBE_LIST:
             return
-        points = np.array([(p.x, p.y, p.z - message.scale.z / 2)
-                           for p in message.points], dtype=float).reshape(-1, 3)
-        if not len(points):
+        if not message.points:
             self.get_logger().warning('Ignoring empty traversability map')
             return
-        self.terrain = TerrainSurfaceGrid(
-            max(message.scale.x, 0.01), points, self.terrain_radius
-        )
+        self.terrain = terrain_from_traversable_marker(message, self.terrain_radius)
 
     def process(self):
         if self.pending is None:

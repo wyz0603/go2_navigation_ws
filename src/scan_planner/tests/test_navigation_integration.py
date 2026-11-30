@@ -78,12 +78,14 @@ def main():
             rclpy.spin_once(node, timeout_sec=0.02)
             time.sleep(0.02)
 
-    def global_path(goal_x, samples=26):
+    def global_path(goal_x, samples=26, curved=False):
         path = Path()
         path.header = Header(stamp=node.get_clock().now().to_msg(), frame_id='world')
         for i in range(1 if goal_x == 0.0 else samples):
             point = PoseStamped(header=path.header)
             point.pose.position.x = goal_x * i / (samples - 1)
+            if curved:
+                point.pose.position.y = 0.3 * point.pose.position.x ** 2
             point.pose.position.z = 0.35
             point.pose.orientation.w = 1.0
             path.poses.append(point)
@@ -98,6 +100,14 @@ def main():
 
     try:
         spin(2.0)
+        global_path(2.0, samples=41, curved=True)
+        spin(2.0)
+        assert paths[-1].poses, 'no clear curved local route'
+        assert max(abs(p.pose.position.y - 0.3 * p.pose.position.x ** 2)
+                   for p in paths[-1].poses) < 0.01, 'clear local route cut the global bend'
+        print('PASS clear curved route preserves the global bend', flush=True)
+        paths.clear()
+        commands.clear()
         global_path(4.0, samples=81)
         spin(2.0)
         assert any(m.poses for m in paths), 'no clear SCAN trajectory'
@@ -125,10 +135,11 @@ def main():
         print('PASS blocked footprint stops D1', flush=True)
         commands.clear()
         spin(2.0)
-        # The fixed test pose can require an in-place turn onto the retained detour.
         assert paths[-1].poses, 'no valid local route after obstacle removal'
-        assert any(abs(m.linear.x) + abs(m.angular.z) > 0.05 for m in commands[-5:]), \
-            'did not recover after obstacle removal'
+        assert max(abs(p.pose.position.y) for p in paths[-1].poses) < 0.1, \
+            'retained detour did not return to the clear global route'
+        assert any(m.linear.x > 0.55 for m in commands[-5:]), \
+            'did not resume forward tracking on the clear global route'
         print('PASS obstacle removal resumes tracking', flush=True)
         spin(2.0, publish_cloud=False)
         stopped()

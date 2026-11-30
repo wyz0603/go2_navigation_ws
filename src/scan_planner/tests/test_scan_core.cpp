@@ -116,3 +116,34 @@ TEST(ScanPlanner, TerminalCollisionChecksUseLatestObservation)
   EXPECT_TRUE(planner.rotationIsCollisionFree(robot, 0.0, 0.5));
   EXPECT_TRUE(planner.trajectoryIsCollisionFree(stationary));
 }
+
+TEST(ScanPlanner, ReferenceDensityDoesNotChangeTrajectoryTiming)
+{
+  auto plan = [](int intervals) {
+    scan_planner::PlannerInterface planner;
+    planner.initParam(0.6, 1.0, 2.0);
+    planner.initEsdfMap(6, 6, 4, 0.1, Eigen::Vector3d::Zero(), 0.25, 0.15);
+    scan_planner::PathPoint robot{};
+    robot.z = 0.35;
+    planner.setGridMapPos(robot);
+    planner.setVelocity(Eigen::Vector3d(0.4, 0.0, 0.0));
+    std::vector<scan_planner::ObstacleInfo> obstacles;
+    planner.setObstacles(obstacles);
+    std::vector<scan_planner::PathPoint> path(intervals + 1, robot);
+    for (int i = 0; i <= intervals; ++i) path[i].x = 2.0 * i / intervals;
+    planner.setPathPoint(path);
+    planner.makePlan();
+    std::vector<scan_planner::PathPoint> result;
+    planner.getLocalPlanTrajResults(result);
+    return result;
+  };
+  const auto sparse = plan(10);
+  const auto dense = plan(40);
+  ASSERT_FALSE(sparse.empty());
+  ASSERT_FALSE(dense.empty());
+  ASSERT_NEAR(static_cast<double>(sparse.size()), static_cast<double>(dense.size()), 1.0);
+  for (size_t i = 0; i < std::min(sparse.size(), dense.size()); ++i) {
+    EXPECT_NEAR(sparse[i].x, dense[i].x, 0.01);
+    EXPECT_NEAR(sparse[i].y, dense[i].y, 0.01);
+  }
+}

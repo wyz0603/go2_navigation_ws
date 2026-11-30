@@ -27,7 +27,8 @@ namespace scan_planner
     lambda2_ = 1000;//1.0;     // 碰撞
     lambda3_ = 0.1;     // feasibility
     lambda4_ = 1.0;//1.0;
-    dist0_   = 1.0;
+    // Additional clearance beyond the already-inflated robot footprint.
+    dist0_   = 0.15;
 
     max_vel_ = 1.0;
     max_acc_ = 0.5;
@@ -467,7 +468,15 @@ namespace scan_planner
     for (auto i = order_ - 1; i < end_idx + 1; ++i)
     {
       Eigen::Vector3d x = (q.col(i - 1) + 4 * q.col(i) + q.col(i + 1)) / 6.0 - ref_pts_[i - 1];
-      Eigen::Vector3d v = (ref_pts_[i] - ref_pts_[i - 2]).normalized();
+      Eigen::Vector3d v = ref_pts_[i] - ref_pts_[i - 2];
+      if (v.norm() < 1e-6) {
+        cost += x.squaredNorm();
+        gradient.col(i - 1) += x / 3.0;
+        gradient.col(i) += 4.0 * x / 3.0;
+        gradient.col(i + 1) += x / 3.0;
+        continue;
+      }
+      v.normalize();
 
       double xdotv = x.dot(v);
       Eigen::Vector3d xcrossv = x.cross(v);
@@ -1171,21 +1180,25 @@ namespace scan_planner
     memcpy(cps_.points.data() + 3 * order_, x, n * sizeof(x[0]));
 
     /* ---------- evaluate cost and gradient ---------- */
-    double f_smoothness, f_distance, f_feasibility;
+    double f_smoothness, f_distance, f_feasibility, f_fitness = 0.0;
 
     Eigen::MatrixXd g_smoothness = Eigen::MatrixXd::Zero(3, cps_.size);
     Eigen::MatrixXd g_distance = Eigen::MatrixXd::Zero(3, cps_.size);
     Eigen::MatrixXd g_feasibility = Eigen::MatrixXd::Zero(3, cps_.size);
 
+    Eigen::MatrixXd g_fitness = Eigen::MatrixXd::Zero(3, cps_.size);
+    if (ref_pts_.size() + 2 == static_cast<size_t>(cps_.size))
+      calcFitnessCost(cps_.points, f_fitness, g_fitness);
+
     calcSmoothnessCost(cps_.points, f_smoothness, g_smoothness);
     calcDistanceCostRebound(cps_.points, f_distance, g_distance, iter_num_, f_smoothness);
     calcFeasibilityCost(cps_.points, f_feasibility, g_feasibility);
 
-    f_combine = lambda1_ * f_smoothness + new_lambda2_ * f_distance + lambda3_ * f_feasibility;
+    f_combine = lambda1_ * f_smoothness + new_lambda2_ * f_distance + lambda3_ * f_feasibility + lambda4_ * f_fitness;
     //printf("origin %f %f %f %f\n", f_smoothness, f_distance, f_feasibility, f_combine);
 
     Eigen::MatrixXd grad_3D = lambda1_ * g_smoothness + new_lambda2_ * g_distance +
-                              lambda3_ * g_feasibility;
+                              lambda3_ * g_feasibility + lambda4_ * g_fitness;
     grad_3D.row(2).setZero();
     memcpy(grad, grad_3D.data() + 3 * order_, n * sizeof(grad[0]));
   }
