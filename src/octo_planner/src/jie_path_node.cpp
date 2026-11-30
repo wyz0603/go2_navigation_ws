@@ -17,6 +17,7 @@
 #include "jie_map_msgs/srv/export_navigation_snapshot.hpp"
 #include "jie_map_msgs/srv/get_navigation_map_meta.hpp"
 #include "octomap/OcTree.h"
+#include "path_smoothing.hpp"
 #include "octomap_msgs/conversions.h"
 #include "octomap_msgs/msg/octomap.hpp"
 #include "rclcpp/rclcpp.hpp"
@@ -113,6 +114,10 @@ public:
     declare_parameter<std::string>("risk_cost_topic", "/risk_cost_cells");
     declare_parameter<std::string>("frame_id", "map");
     declare_parameter<double>("robot_radius", 0.20);
+    declare_parameter<bool>("smooth_global_path", true);
+    declare_parameter<double>("smoothing_radius", 0.35);
+    declare_parameter<double>("path_sample_spacing", 0.05);
+    declare_parameter<double>("shortcut_max_distance", 2.0);
     declare_parameter<int>("max_iterations", 250000);
     declare_parameter<int>("snap_search_radius_cells", 8);
     declare_parameter<bool>("require_ground_support", true);
@@ -1042,6 +1047,16 @@ private:
     bool strict_direct_ground_support,
     int support_xy_radius_cells, int support_depth_cells) const
   {
+    return isPositionTraversable(
+      gridToWorld(idx), robot_radius, require_ground_support, strict_direct_ground_support,
+      support_xy_radius_cells, support_depth_cells);
+  }
+
+  bool isPositionTraversable(
+    const octomap::point3d & center, double robot_radius, bool require_ground_support,
+    bool strict_direct_ground_support, int support_xy_radius_cells, int support_depth_cells) const
+  {
+    const auto idx = worldToGrid(center.x(), center.y(), center.z());
     if (!isInsideMetricBounds(idx)) {
       return false;
     }
@@ -1063,7 +1078,6 @@ private:
       }
     }
 
-    const octomap::point3d center = gridToWorld(idx);
     const double r = octree_->getResolution();
     const int n = std::max(1, static_cast<int>(std::ceil(robot_radius / r)));
     const double radius_sq = robot_radius * robot_radius;
@@ -1299,12 +1313,65 @@ private:
     return false;
   }
 
+  octo_planner::PathPoints smoothGlobalPath(const std::vector<GridIndex> & cells) const
+  {
+    octo_planner::PathPoints raw;
+    raw.reserve(cells.size());
+    double maximum_risk = 0.0;
+    for (const auto & cell : cells) {
+      raw.push_back(gridToWorld(cell));
+      maximum_risk = std::max(maximum_risk, getPreblockedCost(cell));
+    }
+    if (!get_parameter("smooth_global_path").as_bool() || raw.size() < 2) return raw;
+    const double radius = get_parameter("smoothing_radius").as_double();
+    const double spacing = get_parameter("path_sample_spacing").as_double();
+    const double shortcut = get_parameter("shortcut_max_distance").as_double();
+    if (!std::isfinite(radius) || radius <= 0.0 || !std::isfinite(spacing) || spacing <= 0.0 ||
+        !std::isfinite(shortcut) || shortcut <= 0.0) {
+      RCLCPP_WARN(get_logger(), "Invalid path smoothing settings; publishing original A* route.");
+      return raw;
+    }
+    const double robot_radius = get_parameter("robot_radius").as_double();
+    const bool support = get_parameter("require_ground_support").as_bool();
+    const bool strict = get_parameter("strict_direct_ground_support").as_bool();
+    const int support_xy = get_parameter("ground_support_xy_radius_cells").as_int();
+    const int support_depth = get_parameter("ground_support_depth_cells").as_int();
+    const bool check_risk = get_parameter("enable_preblocked_costmap").as_bool();
+    auto valid_cell = [&](const GridIndex & cell) {
+        return isInsideMetricBounds(cell) && !isOccupiedCell(cell) &&
+          (traversable_cells_.empty() || traversable_cells_.count(cell) != 0) &&
+          (!check_risk || getPreblockedCost(cell) <= maximum_risk + 1.0e-9);
+      };
+    octomap::KeyRay ray;
+    auto valid_segment = [&](const octomap::point3d & start, const octomap::point3d & end) {
+        // Exact voxel traversal prevents skipping a thin obstacle or unsupported gap.
+        if (!octree_->computeRayKeys(start, end, ray)) return false;
+        for (const auto & key : ray) {
+          const auto p = octree_->keyToCoord(key);
+          if (!valid_cell(worldToGrid(p.x(), p.y(), p.z()))) return false;
+        }
+        const double length = (end - start).norm();
+        const int steps = std::max(1, static_cast<int>(
+            std::ceil(length / (octree_->getResolution() * 0.25))));
+        for (int i = 0; i <= steps; ++i) {
+          const auto p = start + (end - start) * (static_cast<float>(i) / steps);
+          if (!valid_cell(worldToGrid(p.x(), p.y(), p.z())) ||
+              !isPositionTraversable(p, robot_radius, support, strict, support_xy, support_depth)) {
+            return false;
+          }
+        }
+        return true;
+      };
+    return octo_planner::smoothPath(raw, radius, spacing, shortcut, valid_segment);
+  }
+
   void publishPath(const std::vector<GridIndex> & cells, const std::string & frame_id)
   {
+    const auto points = smoothGlobalPath(cells);
     nav_msgs::msg::Path path_msg;
     path_msg.header.stamp = now();
     path_msg.header.frame_id = frame_id;
-    path_msg.poses.reserve(cells.size());
+    path_msg.poses.reserve(points.size());
 
     visualization_msgs::msg::Marker m;
     m.header = path_msg.header;
@@ -1319,17 +1386,22 @@ private:
     m.color.a = 1.0F;
     m.pose.orientation.w = 1.0;
 
-    for (std::size_t i = 0; i < cells.size(); ++i) {
-      const auto & c = cells[i];
-      const auto p = gridToWorld(c);
-
+    for (std::size_t i = 0; i < points.size(); ++i) {
+      const auto & p = points[i];
       geometry_msgs::msg::PoseStamped pose;
       pose.header = path_msg.header;
       pose.pose.position.x = p.x();
       pose.pose.position.y = p.y();
       pose.pose.position.z = p.z();
       pose.pose.orientation.w = 1.0;
-      if (has_goal_pose_ && i + 1 == cells.size()) {
+      if (i + 1 < points.size()) {
+        const auto tangent = points[std::min(i + 1, points.size() - 1)] -
+          points[i == points.size() - 1 ? i - 1 : i];
+        const double yaw = std::atan2(tangent.y(), tangent.x());
+        pose.pose.orientation.z = std::sin(yaw * 0.5);
+        pose.pose.orientation.w = std::cos(yaw * 0.5);
+      }
+      if (has_goal_pose_ && i + 1 == points.size()) {
         pose.pose.orientation = goal_pose_.pose.orientation;
       }
       path_msg.poses.push_back(pose);
@@ -1343,6 +1415,8 @@ private:
 
     path_pub_->publish(path_msg);
     path_marker_pub_->publish(m);
+    RCLCPP_INFO(get_logger(), "Published global path: grid_points=%zu output_points=%zu smoothing=%s",
+      cells.size(), points.size(), get_parameter("smooth_global_path").as_bool() ? "on" : "off");
   }
 
   bool map_ready_;

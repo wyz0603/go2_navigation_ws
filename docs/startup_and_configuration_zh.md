@@ -57,6 +57,10 @@ ros2 launch go2_bringup accessible.launch.py
 | `/cmd_vel` | 速度仲裁输出 |
 | `/go2/set_navigation` | 遥控/导航模式切换 |
 
+全局 A* 输出默认经过可通行捷径简化、二次 Bézier 转角圆滑与加密采样。新线段和曲线检查占据体素、机器人半径、地面支撑、禁行区域以及原路线的最高风险代价。无法通过检查的转角保留原折线，起终点及目标朝向保持原值。
+
+`jie_path_node` 的 `smooth_global_path` 默认开启，`smoothing_radius` 默认 0.35 米，`path_sample_spacing` 默认 0.05 米，`shortcut_max_distance` 默认 2.0 米。将 `smooth_global_path` 设为 `false` 后，新规划输出原始栅格折线。RViz 路径标记与 SCAN 输入共同使用 `/jie/planned_path` 的平滑结果。
+
 SCAN 以 5 Hz 生成局部路径。D1 使用全局目标判断到达，沿局部路径行驶。局部路径为空或超过 `local_path_timeout`（默认 1 秒）时输出零速度，有效局部规划恢复后继续。点云和里程计超过 0.5 秒会使 SCAN 清空输出。最终朝向调整也受局部碰撞检查约束。
 
 RViz 的 `SCAN Local Path` 显示橙色局部路径。取消导航可发布 `/jie/stop_navigation` 的 `std_msgs/msg/Bool`，将 `data` 设为 `true`。

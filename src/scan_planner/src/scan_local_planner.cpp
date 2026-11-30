@@ -175,7 +175,8 @@ private:
         const double dist = std::hypot(std::hypot(p.x - previous.x, p.y - previous.y), p.z - previous.z);
         if (dist < 0.01) continue;
         const double segment = std::min(dist, horizon - length);
-        const int steps = std::max(4, static_cast<int>(std::ceil(segment / 0.2)));
+        // Keep a 5 cm reference spacing when the global route is already dense.
+        const int steps = std::max(1, static_cast<int>(std::ceil(segment / 0.05 - 1e-6)));
         for (int j = 1; j <= steps; ++j) {
           const double a = (segment / dist) * static_cast<double>(j) / steps;
           scan_planner::PathPoint sample{};

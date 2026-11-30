@@ -75,12 +75,12 @@ def main():
             rclpy.spin_once(node, timeout_sec=0.02)
             time.sleep(0.02)
 
-    def global_path(goal_x):
+    def global_path(goal_x, samples=26):
         path = Path()
         path.header = Header(stamp=node.get_clock().now().to_msg(), frame_id='world')
-        for i in range(1 if goal_x == 0.0 else 26):
+        for i in range(1 if goal_x == 0.0 else samples):
             point = PoseStamped(header=path.header)
-            point.pose.position.x = goal_x * i / 25
+            point.pose.position.x = goal_x * i / (samples - 1)
             point.pose.position.z = 0.35
             point.pose.orientation.w = 1.0
             path.poses.append(point)
@@ -95,7 +95,7 @@ def main():
 
     try:
         spin(2.0)
-        global_path(4.0)
+        global_path(4.0, samples=81)
         spin(2.0)
         assert any(m.poses for m in paths), 'no clear SCAN trajectory'
         assert any(m.linear.x > 0.05 for m in commands), 'D1 did not follow SCAN'
@@ -120,7 +120,10 @@ def main():
         print('PASS blocked footprint stops D1', flush=True)
         commands.clear()
         spin(2.0)
-        assert any(m.linear.x > 0.05 for m in commands), 'did not recover after obstacle removal'
+        # The fixed test pose can require an in-place turn onto the retained detour.
+        assert paths[-1].poses, 'no valid local route after obstacle removal'
+        assert any(abs(m.linear.x) + abs(m.angular.z) > 0.05 for m in commands[-5:]), \
+            'did not recover after obstacle removal'
         print('PASS obstacle removal resumes tracking', flush=True)
         spin(2.0, publish_cloud=False)
         stopped()

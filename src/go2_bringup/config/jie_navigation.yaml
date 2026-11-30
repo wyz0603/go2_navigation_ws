@@ -25,6 +25,10 @@ jie_path_node:
     risk_cost_topic: /jie/risk_cost_cells
     frame_id: world
     robot_radius: 0.35
+    smooth_global_path: true
+    smoothing_radius: 0.35
+    path_sample_spacing: 0.05
+    shortcut_max_distance: 2.0
     max_iterations: 300000
     snap_search_radius_cells: 12
     require_ground_support: true
