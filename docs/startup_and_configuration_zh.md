@@ -53,7 +53,8 @@ ros2 launch go2_bringup accessible.launch.py
 | `/scan/local_path` | SCAN 碰撞检查后的局部路径 |
 | `/jie/tracking_point_marker` | 控制器当前跟踪点 |
 | `/goal_pose` | RViz/外部目标输入 |
-| `/cmd_vel_nav` | 导航速度输入 |
+| `/cmd_vel_nav_requested` | D1 请求速度，交由 SCAN 校验 |
+| `/cmd_vel_nav` | 经过转弯与制动碰撞检查的导航速度输入 |
 | `/cmd_vel` | 速度仲裁输出 |
 | `/go2/set_navigation` | 遥控/导航模式切换 |
 
@@ -65,7 +66,7 @@ ros2 launch go2_bringup accessible.launch.py
 
 实时障碍过滤从可通行单元还原其下方的支撑体素，并匹配附近可达台阶的高度；RViz 薄片厚度只用于显示，不参与地面高度计算。匹配使用地图体素的高度范围，跨楼层表面仍受最大台阶高度限制；不属于已映射支撑区域的障碍保留给 SCAN 检查。
 
-SCAN 以 5 Hz 生成局部路径。实时碰撞检查确认全局参考段通畅时，直接采用该平滑路线；被障碍阻挡时才优化绕行，并在规划失败后清除过时绕行缓存。障碍移除后重新回到全局路线，避免沿旧绕行不断偏离。局部样条优化先按弧长统一参考点间隔，再按参考长度分配时间，并加入参考路线代价；膨胀足迹之外的额外避障余量为 0.15 米。SCAN 的 `max_linear_speed` 与 D1 同为 0.6 m/s。D1 使用全局目标判断到达，沿局部路径行驶。局部路径为空或超过 `local_path_timeout`（默认 1 秒）时输出零速度，有效局部规划恢复后继续。点云和里程计超过 0.5 秒会使 SCAN 清空输出。最终朝向调整也受局部碰撞检查约束。
+SCAN 以 5 Hz 生成局部路径。实时碰撞检查确认全局参考段通畅时，直接采用该平滑路线；被障碍阻挡时才优化绕行，并在规划失败后清除过时绕行缓存。障碍移除后重新回到全局路线，避免沿旧绕行不断偏离。局部样条优化先按弧长统一参考点间隔，再按参考长度分配时间，并加入参考路线代价；膨胀足迹之外的额外避障余量为 0.15 米。SCAN 的 `max_linear_speed` 与 D1 同为 0.6 m/s。D1 使用全局目标判断到达，沿局部路径行驶。局部路径为空或超过 `local_path_timeout`（默认 1 秒）时输出零速度，有效局部规划恢复后继续。点云和里程计超过 0.5 秒会使 SCAN 清空输出。 D1 请求速度先交给 SCAN：以当前完整足迹检查请求转弯和制动轨迹，并检查测得速度的剩余制动运动；不满足约束时降低速度或输出零。预测包含 0.3 秒反应时间、0.6 m/s² 线减速度和 1.0 rad/s² 角减速度，沿参考高度处理坡道与楼梯。实际速度由 `/cmd_vel_nav` 送入仲裁器。最终朝向调整也受局部碰撞检查约束。
 
 RViz 的 `SCAN Local Path` 显示橙色局部路径。取消导航可发布 `/jie/stop_navigation` 的 `std_msgs/msg/Bool`，将 `data` 设为 `true`。
 
@@ -74,6 +75,7 @@ RViz 的 `SCAN Local Path` 显示橙色局部路径。取消导航可发布 `/ji
 ```bash
 source tools/setup_workspace.sh
 ROS_DOMAIN_ID=81 python3 src/scan_planner/tests/test_navigation_integration.py
+ROS_DOMAIN_ID=82 python3 src/scan_planner/tests/test_tracking_safety.py
 colcon test --packages-select scan_planner
 colcon test-result --test-result-base build/scan_planner --verbose
 ```

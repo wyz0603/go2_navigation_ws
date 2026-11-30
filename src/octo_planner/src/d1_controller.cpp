@@ -339,7 +339,7 @@ private:
     const double cross_track_angular_gain =
       get_parameter("cross_track_angular_gain").as_double();
     const bool enable_lateral_motion = get_parameter("enable_lateral_motion").as_bool();
-    const double heading_error = std::atan2(target.base_y, std::max(1.0e-6, target.base_x));
+    const double heading_error = std::atan2(target.base_y, target.base_x);
     cmd_vel.linear.x = clamp(
       target.base_x * linear_gain,
       -get_parameter("max_linear_speed").as_double(),

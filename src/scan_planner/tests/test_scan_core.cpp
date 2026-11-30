@@ -147,3 +147,52 @@ TEST(ScanPlanner, ReferenceDensityDoesNotChangeTrajectoryTiming)
     EXPECT_NEAR(sparse[i].y, dense[i].y, 0.01);
   }
 }
+
+TEST(ScanPlanner, CommandRolloutBrakesBeforeObstacle)
+{
+  scan_planner::PlannerInterface planner;
+  planner.initEsdfMap(6, 6, 4, 0.1, Eigen::Vector3d::Zero(), 0.25, 0.15);
+  scan_planner::PathPoint robot{};
+  robot.z = 0.35;
+  planner.setGridMapPos(robot);
+  std::vector<scan_planner::ObstacleInfo> obstacles{{0.7f, 0.0f, 0.35f}};
+  planner.setObstacles(obstacles);
+  EXPECT_TRUE(planner.rotationIsCollisionFree(robot, 0.0, 0.0));
+  EXPECT_FALSE(planner.commandIsCollisionFree(robot, 0.6, 0.0, 0.0));
+  EXPECT_TRUE(planner.commandIsCollisionFree(robot, 0.2, 0.0, 0.0));
+  EXPECT_TRUE(planner.commandIsCollisionFree(robot, -0.2, 0.0, 0.0));
+}
+
+TEST(ScanPlanner, CommandRolloutChecksTurningFootprintAndBlockedStart)
+{
+  scan_planner::PlannerInterface planner;
+  planner.initEsdfMap(6, 6, 4, 0.1, Eigen::Vector3d::Zero(), 0.25, 0.15);
+  scan_planner::PathPoint robot{};
+  robot.z = 0.35;
+  planner.setGridMapPos(robot);
+  std::vector<scan_planner::ObstacleInfo> obstacles{{0.35f, 0.25f, 0.35f}};
+  planner.setObstacles(obstacles);
+  EXPECT_TRUE(planner.commandIsCollisionFree(robot, 0.0, 0.0, 0.0));
+  EXPECT_FALSE(planner.commandIsCollisionFree(robot, 0.6, 0.0, 0.6));
+  obstacles = {{0.0f, 0.0f, 0.35f}};
+  planner.setObstacles(obstacles);
+  EXPECT_FALSE(planner.commandIsCollisionFree(robot, -0.1, 0.0, 0.0));
+  EXPECT_FALSE(planner.commandIsCollisionFree(robot, 0.0, 0.0, 0.0));
+}
+
+TEST(ScanPlanner, CommandRolloutUsesReferenceHeightAndRejectsInvalidInput)
+{
+  scan_planner::PlannerInterface planner;
+  planner.initEsdfMap(6, 6, 4, 0.1, Eigen::Vector3d::Zero(), 0.25, 0.15);
+  scan_planner::PathPoint robot{};
+  robot.z = 0.35;
+  planner.setGridMapPos(robot);
+  std::vector<scan_planner::ObstacleInfo> obstacles{{0.55f, 0.0f, 0.75f}};
+  planner.setObstacles(obstacles);
+  std::vector<scan_planner::PathPoint> ramp(2, robot);
+  ramp.back().x = 1.0; ramp.back().z = 1.35;
+  EXPECT_TRUE(planner.commandIsCollisionFree(robot, 0.6, 0.0, 0.0));
+  EXPECT_FALSE(planner.commandIsCollisionFree(robot, 0.6, 0.0, 0.0, ramp));
+  EXPECT_FALSE(planner.commandIsCollisionFree(robot, NAN, 0.0, 0.0));
+  EXPECT_FALSE(planner.commandIsCollisionFree(robot, 0.1, 0.0, 0.0, {}, 0.3, 0.0));
+}

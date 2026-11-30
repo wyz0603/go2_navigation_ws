@@ -14,6 +14,7 @@ from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from sensor_msgs.msg import PointCloud2
 from sensor_msgs_py import point_cloud2
 from std_msgs.msg import Bool, Header
+from std_srvs.srv import SetBool
 from tf2_ros import TransformBroadcaster
 
 
@@ -29,18 +30,19 @@ def main():
     broadcaster = TransformBroadcaster(node)
     paths, commands, states = [], [], []
     node.create_subscription(Path, '/scan/local_path', paths.append, 1)
-    node.create_subscription(Twist, '/cmd_vel_nav', commands.append, 10)
+    node.create_subscription(Twist, '/cmd_vel', commands.append, 10)
     node.create_subscription(Bool, '/jie/controller_active', lambda m: states.append(m.data), latched)
     processes = []
     logs = []
     for package, executable, params in [
-        ('scan_planner', 'scan_local_planner', {'lookahead_distance': '0.4'}),
+        ('scan_planner', 'scan_local_planner', {
+            'lookahead_distance': '0.4', 'cmd_vel_request_topic': '/cmd_vel_nav_requested'}),
         ('octo_planner', 'go2_path_follower', {
             'path_topic': '/jie/planned_path', 'local_path_topic': '/scan/local_path',
             'start_navigation_topic': '/jie/start_navigation',
             'stop_navigation_topic': '/jie/stop_navigation',
             'controller_active_topic': '/jie/controller_active',
-            'cmd_vel_topic': '/cmd_vel_nav', 'map_frame': 'world', 'base_frame': 'base',
+            'cmd_vel_topic': '/cmd_vel_nav_requested', 'map_frame': 'world', 'base_frame': 'base',
             'robot_center_offset_x': '0.0', 'enable_tracking_debug_view': 'false',
             'enable_lateral_motion': 'false', 'goal_position_tolerance': '0.12',
             'goal_yaw_tolerance': '0.2', 'max_linear_speed': '0.60',
@@ -48,6 +50,7 @@ def main():
             'linear_gain': '1.8', 'heading_gain': '1.2',
             'cross_track_angular_gain': '0.5',
         }),
+        ('go2_rl_controller', 'command_mux', {}),
     ]:
         binary = FilePath(get_package_prefix(package)) / 'lib' / package / executable
         args = [str(binary), '--ros-args']
@@ -99,7 +102,12 @@ def main():
                    for m in commands[-5:]), 'controller moved without a valid local path'
 
     try:
+        mux = node.create_client(SetBool, '/go2/set_navigation')
+        assert mux.wait_for_service(timeout_sec=5.0), 'command mux did not start'
+        selected = mux.call_async(SetBool.Request(data=True))
         spin(2.0)
+        assert selected.done() and selected.result().success, 'failed to select navigation'
+
         global_path(2.0, samples=41, curved=True)
         spin(2.0)
         assert paths[-1].poses, 'no clear curved local route'

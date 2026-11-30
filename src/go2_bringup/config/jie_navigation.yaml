@@ -50,7 +50,7 @@ go2_path_follower:
     local_path_timeout: 1.0
     start_navigation_topic: /jie/start_navigation
     stop_navigation_topic: /jie/stop_navigation
-    cmd_vel_topic: /cmd_vel_nav
+    cmd_vel_topic: /cmd_vel_nav_requested
     manual_cmd_vel_topic: /cmd_vel_teleop
     tracking_point_marker_topic: /jie/tracking_point_marker
     controller_active_topic: /jie/controller_active
@@ -102,6 +102,8 @@ jie_go2_navigation:
 
 scan_local_planner:
   ros__parameters:
+    cmd_vel_request_topic: /cmd_vel_nav_requested
+    cmd_vel_topic: /cmd_vel_nav
     max_linear_speed: 0.6
     use_sim_time: true
     world_frame: world

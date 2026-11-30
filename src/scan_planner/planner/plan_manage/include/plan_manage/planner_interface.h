@@ -63,6 +63,10 @@ public:
         std::vector<PathPoint> &plan_traj_results);
     bool trajectoryIsCollisionFree(const std::vector<PathPoint> &trajectory) const;
     bool rotationIsCollisionFree(const PathPoint &position, double start_yaw, double end_yaw) const;
+    bool commandIsCollisionFree(
+        const PathPoint &start, double vx, double vy, double yaw_rate,
+        const std::vector<PathPoint> &height_reference = {}, double reaction_time = 0.3,
+        double linear_deceleration = 0.6, double angular_deceleration = 1.0) const;
     static std::vector<PathPoint> trajectoryPrefix(const std::vector<PathPoint> &trajectory, double max_length);
     void getTraj();
 

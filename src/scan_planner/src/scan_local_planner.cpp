@@ -6,6 +6,7 @@
 #include <vector>
 
 #include <geometry_msgs/msg/transform_stamped.hpp>
+#include <geometry_msgs/msg/twist.hpp>
 #include <nav_msgs/msg/path.hpp>
 #include <nav_msgs/msg/odometry.hpp>
 #include <rclcpp/rclcpp.hpp>
@@ -29,6 +30,7 @@ public:
     if (!std::isfinite(max_speed) || max_speed <= 0.0) {
       throw std::invalid_argument("Require positive max_linear_speed");
     }
+    max_speed_ = max_speed;
     planner_.initParam(max_speed, 1.0, 2.0);
     lookahead_ = declare_parameter<double>("lookahead_distance", 0.3);
     const double radius = declare_parameter<double>("robot_radius", 0.25);
@@ -39,11 +41,20 @@ public:
     }
     planner_.initEsdfMap(12.0, 12.0, 4.0, 0.1, Eigen::Vector3d::Zero(), radius, offset);
     output_ = create_publisher<nav_msgs::msg::Path>("/scan/local_path", 1);
+    const auto request_topic = declare_parameter<std::string>("cmd_vel_request_topic", "");
+    const auto command_topic = declare_parameter<std::string>("cmd_vel_topic", "/cmd_vel_nav");
+    if (!request_topic.empty()) {
+      if (request_topic == command_topic) throw std::invalid_argument("Command topics must differ");
+      command_output_ = create_publisher<geometry_msgs::msg::Twist>(command_topic, 1);
+      command_sub_ = create_subscription<geometry_msgs::msg::Twist>(request_topic, 1,
+        [this](geometry_msgs::msg::Twist::SharedPtr msg) { validateCommand(*msg); });
+    }
     path_sub_ = create_subscription<nav_msgs::msg::Path>(
       "/jie/planned_path", rclcpp::QoS(1).transient_local(),
       [this](nav_msgs::msg::Path::SharedPtr msg) {
         path_ = msg;
         previous_route_.clear();
+        clearOutput();
       });
     cloud_sub_ = create_subscription<sensor_msgs::msg::PointCloud2>(
       "/go2/obstacle_points", rclcpp::SensorDataQoS(),
@@ -75,7 +86,50 @@ public:
   }
 
 private:
+  void validateCommand(const geometry_msgs::msg::Twist &request) {
+    geometry_msgs::msg::Twist output;
+    auto stop = [&]() { command_output_->publish(output); };
+    if (!executing_ || last_trajectory_.size() < 2 || !odom_ || !cloud_ ||
+        std::chrono::steady_clock::now() - map_received_ > std::chrono::milliseconds(500) ||
+        std::chrono::steady_clock::now() - odom_received_ > std::chrono::milliseconds(500)) {
+      stop(); return;
+    }
+    const double age = (now() - map_stamp_).seconds();
+    if (age < -0.1 || age > 0.5 || !std::isfinite(request.linear.x) ||
+        !std::isfinite(request.linear.y) || !std::isfinite(request.angular.z) ||
+        !velocity_.allFinite() || !std::isfinite(odom_->twist.twist.angular.z)) {
+      stop(); return;
+    }
+    try {
+      const auto transform = buffer_.lookupTransform(world_, base_, tf2::TimePointZero);
+      const auto &t = transform.transform.translation;
+      const auto &q = transform.transform.rotation;
+      scan_planner::PathPoint pose{};
+      pose.x = t.x; pose.y = t.y; pose.z = t.z;
+      pose.theta = tf2::getYaw(tf2::Quaternion(q.x, q.y, q.z, q.w));
+      // Check remaining motion at measured speed as well as the requested arc.
+      if (!planner_.commandIsCollisionFree(pose, velocity_.x(), velocity_.y(),
+            odom_->twist.twist.angular.z, last_trajectory_)) { stop(); return; }
+      const double vx = std::clamp(request.linear.x, -max_speed_, max_speed_);
+      const double vy = std::clamp(request.linear.y, -0.15, 0.15);
+      const double yaw = std::clamp(request.angular.z, -0.6, 0.6);
+      for (double scale : {1.0, 0.75, 0.5, 0.25, 0.0}) {
+        if (planner_.commandIsCollisionFree(pose, vx * scale, vy * scale, yaw, last_trajectory_)) {
+          output.linear.x = vx * scale; output.linear.y = vy * scale; output.angular.z = yaw;
+          command_output_->publish(output); return;
+        }
+      }
+      for (double scale : {0.75, 0.5, 0.25}) {
+        if (planner_.commandIsCollisionFree(pose, 0.0, 0.0, yaw * scale, last_trajectory_)) {
+          output.angular.z = yaw * scale; command_output_->publish(output); return;
+        }
+      }
+    } catch (const std::exception &) { }
+    stop();
+  }
   void clearOutput(const char *reason = nullptr) {
+    last_trajectory_.clear();
+    if (command_output_) command_output_->publish(geometry_msgs::msg::Twist());
     if (reason && executing_) {
       RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 2000, "No local path: %s", reason);
     }
@@ -218,6 +272,8 @@ private:
       planner_.setGridMapPos(pose);
       planner_.setVelocity(Eigen::Vector3d(velocity_world.x(), velocity_world.y(), velocity_world.z()));
       planner_.setObstacles(obstacles);
+      map_stamp_ = rclcpp::Time(cloud_->header.stamp);
+      map_received_ = std::chrono::steady_clock::now();
       if (!planner_.rotationIsCollisionFree(pose, pose.theta, pose.theta)) {
         previous_route_.clear();
         clearOutput("robot footprint is blocked by the current obstacle map"); return;
@@ -297,6 +353,7 @@ private:
         point.pose.orientation.w = orientation.w();
         output.poses.push_back(point);
       }
+      last_trajectory_ = trajectory;
       output_->publish(output);
     } catch (const std::exception &error) {
       RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000, "SCAN input unavailable: %s", error.what());
@@ -312,6 +369,12 @@ private:
   nav_msgs::msg::Odometry::SharedPtr odom_;
   bool executing_ = false;
   double lookahead_ = 0.3;
+  double max_speed_ = 0.6;
+  std::vector<scan_planner::PathPoint> last_trajectory_;
+  rclcpp::Time map_stamp_{0, 0, RCL_ROS_TIME};
+  std::chrono::steady_clock::time_point map_received_{};
+  rclcpp::Publisher<geometry_msgs::msg::Twist>::SharedPtr command_output_;
+  rclcpp::Subscription<geometry_msgs::msg::Twist>::SharedPtr command_sub_;
   Eigen::Vector3d velocity_ = Eigen::Vector3d::Zero();
   std::vector<scan_planner::PathPoint> previous_route_;
   std::chrono::steady_clock::time_point cloud_received_{};

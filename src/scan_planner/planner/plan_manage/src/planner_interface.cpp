@@ -1,6 +1,7 @@
 #include "planner_interface.h"
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace scan_planner
 {
@@ -256,6 +257,61 @@ namespace scan_planner
             const double yaw = start_yaw + turn * static_cast<double>(i) / steps;
             if (grid_map_->queryDoubleCylinder(Eigen::Vector3d(position.x, position.y, position.z), yaw)
                 != plan_env::GridMap::CellState::kFree) return false;
+        }
+        return true;
+    }
+
+    bool PlannerInterface::commandIsCollisionFree(
+        const PathPoint &start, double vx, double vy, double yaw_rate,
+        const std::vector<PathPoint> &height_reference, double reaction_time,
+        double linear_deceleration, double angular_deceleration) const
+    {
+        if (!grid_map_ || !std::isfinite(vx) || !std::isfinite(vy) || !std::isfinite(yaw_rate) ||
+            !std::isfinite(start.x) || !std::isfinite(start.y) || !std::isfinite(start.z) ||
+            !std::isfinite(start.theta) || !std::isfinite(reaction_time) || reaction_time < 0.0 ||
+            !std::isfinite(linear_deceleration) || linear_deceleration <= 0.0 ||
+            !std::isfinite(angular_deceleration) || angular_deceleration <= 0.0) return false;
+        for (const auto &p : height_reference)
+            if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) return false;
+        const double braking_time = std::max(std::hypot(vx, vy) / linear_deceleration,
+                                             std::abs(yaw_rate) / angular_deceleration);
+        const double duration = reaction_time + braking_time;
+        if (!std::isfinite(duration) || duration > 10.0) return false;
+        auto height_at = [&](double x, double y) {
+            double closest = std::numeric_limits<double>::infinity();
+            double height = start.z;
+            for (size_t i = 1; i < height_reference.size(); ++i) {
+                const auto &a = height_reference[i - 1];
+                const auto &b = height_reference[i];
+                const double dx = b.x - a.x, dy = b.y - a.y;
+                const double length2 = dx * dx + dy * dy;
+                const double t = length2 > 1e-12 ?
+                    std::clamp(((x - a.x) * dx + (y - a.y) * dy) / length2, 0.0, 1.0) : 0.0;
+                const double distance = std::hypot(x - a.x - t * dx, y - a.y - t * dy);
+                if (distance < closest) { closest = distance; height = a.z + t * (b.z - a.z); }
+            }
+            return height;
+        };
+        const double z_offset = start.z - height_at(start.x, start.y);
+        Eigen::Vector3d position(start.x, start.y, start.z);
+        double yaw = start.theta;
+        if (grid_map_->queryDoubleCylinder(position, yaw) != plan_env::GridMap::CellState::kFree)
+            return false;
+        const double sample_dt = std::min({0.05, grid_map_->resolution() * 0.25 /
+            std::max(0.01, std::hypot(vx, vy)), 0.05 / std::max(0.01, std::abs(yaw_rate))});
+        for (double time = 0.0; time < duration; ) {
+            const double dt = std::min(sample_dt, duration - time);
+            const double mid_time = time + dt * 0.5;
+            const double scale = mid_time <= reaction_time ? 1.0 :
+                std::max(0.0, 1.0 - (mid_time - reaction_time) / std::max(braking_time, 1e-6));
+            const double mid_yaw = yaw + yaw_rate * scale * dt * 0.5;
+            position.x() += (std::cos(mid_yaw) * vx - std::sin(mid_yaw) * vy) * scale * dt;
+            position.y() += (std::sin(mid_yaw) * vx + std::cos(mid_yaw) * vy) * scale * dt;
+            position.z() = height_at(position.x(), position.y()) + z_offset;
+            yaw += yaw_rate * scale * dt;
+            if (grid_map_->queryDoubleCylinder(position, yaw) != plan_env::GridMap::CellState::kFree)
+                return false;
+            time += dt;
         }
         return true;
     }
