@@ -61,7 +61,7 @@ ros2 launch go2_bringup accessible.launch.py
 
 `jie_path_node` 的 `smooth_global_path` 默认开启，`smoothing_radius` 默认 0.35 米，`path_sample_spacing` 默认 0.05 米，`shortcut_max_distance` 默认 2.0 米。将 `smooth_global_path` 设为 `false` 后，新规划输出原始栅格折线。RViz 路径标记与 SCAN 输入共同使用 `/jie/planned_path` 的平滑结果。
 
-导航默认线速度上限为 **0.5 m/s**，转向上限为 **0.6 rad/s**。D1 的 `linear_gain=1.8`、`heading_gain=1.2` 配合 0.3 米前视距离；实际速度仍随转角和剩余距离降低。参数位于 `jie_navigation.yaml` 的 `go2_path_follower` 节点配置中。
+导航默认线速度上限为 **0.6 m/s**，转向上限为 **0.6 rad/s**。D1 的 `linear_gain=1.8`、`heading_gain=1.2` 配合 0.4 米前视距离（SCAN 同步使用 0.4 米做初始转向碰撞检查）；实际速度仍随转角和剩余距离降低。参数位于 `jie_navigation.yaml` 的 `go2_path_follower` 节点配置中。速度仲裁器的导航前进上限同步为 0.6 m/s，遥控前进上限为 0.5 m/s。
 
 SCAN 以 5 Hz 生成局部路径。D1 使用全局目标判断到达，沿局部路径行驶。局部路径为空或超过 `local_path_timeout`（默认 1 秒）时输出零速度，有效局部规划恢复后继续。点云和里程计超过 0.5 秒会使 SCAN 清空输出。最终朝向调整也受局部碰撞检查约束。
 

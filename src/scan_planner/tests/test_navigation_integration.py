@@ -34,7 +34,7 @@ def main():
     processes = []
     logs = []
     for package, executable, params in [
-        ('scan_planner', 'scan_local_planner', {}),
+        ('scan_planner', 'scan_local_planner', {'lookahead_distance': '0.4'}),
         ('octo_planner', 'go2_path_follower', {
             'path_topic': '/jie/planned_path', 'local_path_topic': '/scan/local_path',
             'start_navigation_topic': '/jie/start_navigation',
@@ -43,8 +43,8 @@ def main():
             'cmd_vel_topic': '/cmd_vel_nav', 'map_frame': 'world', 'base_frame': 'base',
             'robot_center_offset_x': '0.0', 'enable_tracking_debug_view': 'false',
             'enable_lateral_motion': 'false', 'goal_position_tolerance': '0.12',
-            'goal_yaw_tolerance': '0.2', 'max_linear_speed': '0.50',
-            'max_angular_speed': '0.60', 'lookahead_distance': '0.3',
+            'goal_yaw_tolerance': '0.2', 'max_linear_speed': '0.60',
+            'max_angular_speed': '0.60', 'lookahead_distance': '0.4',
             'linear_gain': '1.8', 'heading_gain': '1.2',
             'cross_track_angular_gain': '0.5',
         }),
@@ -101,8 +101,8 @@ def main():
         global_path(4.0, samples=81)
         spin(2.0)
         assert any(m.poses for m in paths), 'no clear SCAN trajectory'
-        assert any(m.linear.x > 0.45 for m in commands), 'D1 did not reach cruise speed'
-        assert all(abs(m.linear.x) <= 0.5 and abs(m.angular.z) <= 0.6 for m in commands), \
+        assert any(m.linear.x > 0.55 for m in commands), 'D1 did not reach cruise speed'
+        assert all(abs(m.linear.x) <= 0.6 and abs(m.angular.z) <= 0.6 for m in commands), \
             'D1 exceeded configured speed limits'
         print('PASS clear route produces local paths and forward commands', flush=True)
 

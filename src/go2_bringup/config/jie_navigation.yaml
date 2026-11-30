@@ -63,20 +63,20 @@ go2_path_follower:
     robot_center_offset_z: 0.0
     require_start_command: true
     control_frequency: 20.0
-    lookahead_distance: 0.3
+    lookahead_distance: 0.4
     tracking_point_reached_xy_tolerance: 0.30
     tracking_point_marker_scale: 0.28
     enable_tracking_debug_view: false
     goal_position_tolerance: 0.12
     goal_yaw_tolerance: 0.20
-    # 0.3 m lookahead needs sufficient gain to reach the 0.5 m/s cruise limit.
+    # 0.4 m lookahead needs sufficient gain to reach the 0.6 m/s cruise limit.
     linear_gain: 1.8
     lateral_gain: 0.8
     heading_gain: 1.2
     cross_track_angular_gain: 0.5
     final_yaw_gain: 1.5
     enable_lateral_motion: false
-    max_linear_speed: 0.50
+    max_linear_speed: 0.60
     max_lateral_speed: 0.15
     max_angular_speed: 0.60
     align_final_yaw: true
@@ -107,7 +107,7 @@ scan_local_planner:
     base_frame: base
     robot_radius: 0.25
     footprint_offset: 0.15
-    lookahead_distance: 0.3
+    lookahead_distance: 0.4
 
 obstacle_height_filter:
   ros__parameters:

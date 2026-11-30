@@ -28,7 +28,8 @@ class CommandGate:
             self.command = (0.0, 0.0, 0.0)
             self.received = float('-inf')
             return
-        limits = (0.5, 0.3, 0.8)
+        # Navigation cruise limit matches the D1 configuration.
+        limits = (0.6 if navigation else 0.5, 0.3, 0.8)
         self.command = tuple(max(-limit, min(limit, value))
                              for value, limit in zip(values, limits))
         self.received = now
