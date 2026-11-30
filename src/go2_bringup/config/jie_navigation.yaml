@@ -69,15 +69,16 @@ go2_path_follower:
     enable_tracking_debug_view: false
     goal_position_tolerance: 0.12
     goal_yaw_tolerance: 0.20
-    linear_gain: 1.0
+    # 0.3 m lookahead needs sufficient gain to reach the 0.5 m/s cruise limit.
+    linear_gain: 1.8
     lateral_gain: 0.8
-    heading_gain: 0.8
+    heading_gain: 1.2
     cross_track_angular_gain: 0.5
     final_yaw_gain: 1.5
     enable_lateral_motion: false
-    max_linear_speed: 0.25
+    max_linear_speed: 0.50
     max_lateral_speed: 0.15
-    max_angular_speed: 0.35
+    max_angular_speed: 0.60
     align_final_yaw: true
     linear_deadband: 0.04
     lateral_deadband: 0.04
