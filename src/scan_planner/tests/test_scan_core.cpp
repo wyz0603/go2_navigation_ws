@@ -239,3 +239,33 @@ TEST(ScanGrid, RecenteringDoesNotMoveStaticObstacleBoundaries)
                   baseline[index++]);
   }
 }
+
+TEST(ScanPlanner, RecoversWhenGlobalReconnectionBlocksSplineStart)
+{
+  scan_planner::PlannerInterface planner;
+  planner.initParam(0.6, 1.0, 2.0);
+  planner.initEsdfMap(12, 12, 4, 0.1, Eigen::Vector3d::Zero(), 0.45, 0.15);
+  scan_planner::PathPoint robot{};
+  robot.x = 0.068; robot.y = 0.298; robot.z = 0.337; robot.theta = -0.518;
+  planner.setGridMapPos(robot);
+  planner.setVelocity(Eigen::Vector3d::Zero());
+  std::vector<scan_planner::ObstacleInfo> obstacles;
+  for (int i = 0; i <= 40; ++i) {
+    obstacles.push_back({float(-1.1 + i * 0.02), -0.12f, 0.5f});
+    obstacles.push_back({-0.35f, float(-0.12 - i * 0.025), 0.5f});
+  }
+  planner.setObstacles(obstacles);
+  std::vector<scan_planner::PathPoint> reference{robot};
+  auto point = robot; point.x = -0.7; point.y = 0.2;
+  reference.push_back(point);
+  for (int i = 1; i <= 24; ++i) { point.y = 0.2 - i * 0.1; reference.push_back(point); }
+  planner.setPathPoint(reference);
+  planner.makePlan();
+  std::vector<scan_planner::PathPoint> result;
+  planner.getLocalPlanTrajResults(result);
+  ASSERT_GE(result.size(), 2u);
+  EXPECT_TRUE(planner.trajectoryIsCollisionFree(result));
+  EXPECT_NEAR(result.front().x, robot.x, 1e-6);
+  EXPECT_NEAR(result.back().x, reference.back().x, 1e-6);
+  EXPECT_NEAR(result.back().y, reference.back().y, 1e-6);
+}

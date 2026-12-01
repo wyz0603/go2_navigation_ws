@@ -2,6 +2,7 @@
 """Exercise the real navigation chain with a lagged planar robot model."""
 import math
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path as FilePath
@@ -61,7 +62,16 @@ def main():
         d = i * 0.05
         obstacles += [(1.3 + d, -0.5, 0.35), (1.3 + d, 0.5, 0.35),
                       (1.3, -0.5 + d, 0.35), (2.3, -0.5 + d, 0.35)]
+    reconnect = '--blocked-reconnection' in sys.argv
     x = y = yaw = velocity = yaw_rate = 0.0
+    goal_x, goal_y = 4.0, 0.0
+    if reconnect:
+        x, y, yaw = 0.068, 0.298, -0.518
+        goal_x, goal_y = -0.7, -2.2
+        obstacles = []
+        for i in range(41):
+            obstacles += [(-1.1 + i * 0.02, -0.12, 0.5),
+                          (-0.35, -0.12 - i * 0.025, 0.5)]
     last_cloud = 0.0
     minimum_clearance = float('inf')
     maximum_detour = 0.0
@@ -114,6 +124,12 @@ def main():
         for i in range(81):
             pose = PoseStamped(header=path.header)
             pose.pose.position.x, pose.pose.position.z, pose.pose.orientation.w = i * 0.05, 0.35, 1.0
+            if reconnect:
+                # The nearest global point is across the L corner; the robot
+                # must first go around a free side before reconnecting.
+                pose.pose.position.x = goal_x
+                pose.pose.position.y = 1.8 - i * 0.05
+                pose.pose.orientation.z, pose.pose.orientation.w = -math.sqrt(0.5), math.sqrt(0.5)
             path.poses.append(pose)
         path_pub.publish(path)
         for _ in range(12):
@@ -130,12 +146,12 @@ def main():
                 print(f'PROGRESS x={x:.2f} y={y:.2f} cmd={command}', flush=True)
                 report = time.monotonic() + 10
         assert seen_active and not active[-1], f'goal not completed at {(x, y)}; logs={log_directory}'
-        assert math.hypot(x - 4.0, y) < 0.2
+        assert math.hypot(x - goal_x, y - goal_y) < 0.2
         assert maximum_detour > 0.5
         for _ in range(20):
             step()
         assert abs(command[0]) + abs(command[1]) < 1e-6
-        print(f'PASS lagged tracking avoids collision and arrives; clearance={minimum_clearance:.3f}, '
+        print(f'PASS {"blocked reconnection" if reconnect else "lagged tracking"} avoids collision and arrives; clearance={minimum_clearance:.3f}, '
               f'detour={maximum_detour:.3f}', flush=True)
     finally:
         for process in reversed(processes):

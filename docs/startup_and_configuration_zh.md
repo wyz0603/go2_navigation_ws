@@ -66,7 +66,7 @@ ros2 launch go2_bringup accessible.launch.py
 
 实时障碍过滤从可通行单元还原其下方的支撑体素，并匹配附近可达台阶的高度；RViz 薄片厚度只用于显示，不参与地面高度计算。匹配使用地图体素的高度范围，跨楼层表面仍受最大台阶高度限制；不属于已映射支撑区域的障碍保留给 SCAN 检查。
 
-SCAN 以 5 Hz 生成局部路径。实时碰撞检查确认全局参考段通畅时，直接采用该平滑路线；被障碍阻挡时，优先继续经过当前点云重新验证的已有绕行路线，路线失效或接近末端时才重新优化，并在规划失败后清除过时绕行缓存。障碍移除后重新回到全局路线，避免沿旧绕行不断偏离。局部样条优化先按弧长统一参考点间隔，再按参考长度分配时间，并加入参考路线代价；`robot_radius=0.25` 米之外增加 `safety_margin=0.20` 米，碰撞地图按合计 0.45 米圆半径膨胀；局部路径、初始转向和速度制动检查统一采用该余量。局部栅格边界对齐世界坐标，避免地图跟随机身平移时碰撞边界跳动。距离受 0.1 米栅格离散和实际跟踪误差影响，不能视为实测间距保证。优化器另有 0.15 米的软距离代价，不能替代上述硬碰撞约束。SCAN 的 `max_linear_speed` 与 D1 同为 0.6 m/s。D1 使用全局目标判断到达，沿局部路径行驶。局部路径为空或超过 `local_path_timeout`（默认 1 秒）时输出零速度，有效局部规划恢复后继续。点云和里程计超过 0.5 秒会使 SCAN 清空输出。 D1 请求速度先交给 SCAN：以当前完整足迹检查请求转弯和制动轨迹，并检查测得速度的剩余制动运动；不满足约束时降低速度或输出零。预测包含 0.3 秒反应时间、0.6 m/s² 线减速度和 1.0 rad/s² 角减速度，沿参考高度处理坡道与楼梯。实际速度由 `/cmd_vel_nav` 送入仲裁器。最终朝向调整也受局部碰撞检查约束。
+SCAN 以 5 Hz 生成局部路径。实时碰撞检查确认全局参考段通畅时，直接采用该平滑路线；被障碍阻挡时，优先继续经过当前点云重新验证的已有绕行路线，路线失效或接近末端时才重新优化。若样条起始控制点受阻或样条轨迹未通过完整足迹检查，则使用同一膨胀地图搜索局部 A* 绕行，并校验所有线段和节点转向；失败时清除过时绕行缓存。障碍移除后重新回到全局路线，避免沿旧绕行不断偏离。局部样条优化先按弧长统一参考点间隔，再按参考长度分配时间，并加入参考路线代价；`robot_radius=0.25` 米之外增加 `safety_margin=0.20` 米，碰撞地图按合计 0.45 米圆半径膨胀；局部路径、初始转向和速度制动检查统一采用该余量。局部栅格边界对齐世界坐标，避免地图跟随机身平移时碰撞边界跳动。距离受 0.1 米栅格离散和实际跟踪误差影响，不能视为实测间距保证。优化器另有 0.15 米的软距离代价，不能替代上述硬碰撞约束。SCAN 的 `max_linear_speed` 与 D1 同为 0.6 m/s。D1 使用全局目标判断到达，沿局部路径行驶。局部路径为空或超过 `local_path_timeout`（默认 1 秒）时输出零速度，有效局部规划恢复后继续。点云和里程计超过 0.5 秒会使 SCAN 清空输出。 D1 请求速度先交给 SCAN：以当前完整足迹检查请求转弯和制动轨迹，并检查测得速度的剩余制动运动；不满足约束时降低速度或输出零。预测包含 0.3 秒反应时间、0.6 m/s² 线减速度和 1.0 rad/s² 角减速度，沿参考高度处理坡道与楼梯。实际速度由 `/cmd_vel_nav` 送入仲裁器。最终朝向调整也受局部碰撞检查约束。
 
 RViz 的 `SCAN Local Path` 显示橙色局部路径。取消导航可发布 `/jie/stop_navigation` 的 `std_msgs/msg/Bool`，将 `data` 设为 `true`。
 
@@ -76,6 +76,7 @@ RViz 的 `SCAN Local Path` 显示橙色局部路径。取消导航可发布 `/ji
 source tools/setup_workspace.sh
 ROS_DOMAIN_ID=81 python3 src/scan_planner/tests/test_navigation_integration.py
 ROS_DOMAIN_ID=82 python3 src/scan_planner/tests/test_tracking_safety.py
+ROS_DOMAIN_ID=83 python3 src/scan_planner/tests/test_tracking_safety.py --blocked-reconnection
 colcon test --packages-select scan_planner
 colcon test-result --test-result-base build/scan_planner --verbose
 ```

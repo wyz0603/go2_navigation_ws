@@ -209,6 +209,54 @@ namespace scan_planner
         if (plan_success)
            getTraj();
 
+        // A reference reconnecting to the global route can point into a wall.
+        // The first three spline control points are fixed, so repeating that
+        // same seed cannot recover. Search a free geometric fallback instead.
+        if (!trajectoryIsCollisionFree(_plan_traj_results_)) {
+            _plan_traj_results_.clear();
+            auto &search = *bspline_optimizer_rebound_->a_star_;
+            for (const double lead : {0.0, 0.3, 0.6}) {
+                const Eigen::Vector3d search_start = start_pt + lead *
+                    Eigen::Vector3d(std::cos(cur_pose_.theta), std::sin(cur_pose_.theta), 0.0);
+                if (search.AstarSearch(grid_map_->resolution(), search_start, local_target_pt)
+                    != ASTAR_RET::SUCCESS) continue;
+                std::vector<PathPoint> route{cur_pose_};
+                if (lead > 0.0) {
+                    auto p = cur_pose_;
+                    p.x = search_start.x(); p.y = search_start.y();
+                    route.push_back(p);
+                }
+                for (const auto &p : search.getPath()) {
+                    const auto &last = route.back();
+                    if ((p - Eigen::Vector3d(last.x, last.y, last.z)).norm() < 1e-6) continue;
+                    PathPoint point{};
+                    point.x = p.x(); point.y = p.y(); point.z = p.z();
+                    route.push_back(point);
+                }
+                PathPoint target{};
+                target.x = local_target_pt.x(); target.y = local_target_pt.y(); target.z = local_target_pt.z();
+                route.push_back(target);
+                if (!trajectoryIsCollisionFree(route)) continue;
+                double previous_yaw = cur_pose_.theta;
+                bool turns_free = true;
+                for (size_t i = 1; i < route.size(); ++i) {
+                    const double dx = route[i].x - route[i - 1].x;
+                    const double dy = route[i].y - route[i - 1].y;
+                    if (std::hypot(dx, dy) < 1e-6) continue;
+                    const double yaw = std::atan2(dy, dx);
+                    if (!rotationIsCollisionFree(route[i - 1], previous_yaw, yaw)) {
+                        turns_free = false; break;
+                    }
+                    previous_yaw = yaw;
+                }
+                if (!turns_free) continue;
+                // Preserve this validated geometry instead of forcing the failed spline.
+                // The controller still checks every requested braking arc.
+                _plan_traj_results_ = std::move(route);
+                break;
+            }
+        }
+
 
         auto end = std::chrono::system_clock::now();
 
