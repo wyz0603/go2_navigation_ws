@@ -36,7 +36,7 @@ def main():
     logs = []
     for package, executable, params in [
         ('scan_planner', 'scan_local_planner', {
-            'lookahead_distance': '0.4', 'cmd_vel_request_topic': '/cmd_vel_nav_requested'}),
+            'lookahead_distance': '1.8', 'safety_margin': '0.20', 'cmd_vel_request_topic': '/cmd_vel_nav_requested'}),
         ('octo_planner', 'go2_path_follower', {
             'path_topic': '/jie/planned_path', 'local_path_topic': '/scan/local_path',
             'start_navigation_topic': '/jie/start_navigation',
@@ -46,7 +46,7 @@ def main():
             'robot_center_offset_x': '0.0', 'enable_tracking_debug_view': 'false',
             'enable_lateral_motion': 'false', 'goal_position_tolerance': '0.12',
             'goal_yaw_tolerance': '0.2', 'max_linear_speed': '0.60',
-            'max_angular_speed': '0.60', 'lookahead_distance': '0.4',
+            'max_angular_speed': '0.60', 'lookahead_distance': '1.8',
             'linear_gain': '1.8', 'heading_gain': '1.2',
             'cross_track_angular_gain': '0.5',
         }),
@@ -137,6 +137,12 @@ def main():
                 assert abs(p.z - 0.35) < 0.15, 'trajectory left the ground level'
         assert max(abs(p.pose.position.y) for m in candidates for p in m.poses) > 0.25
         print('PASS obstacle causes a collision-free lateral detour', flush=True)
+
+        # Outside the physical 0.25 m footprint, inside its 0.20 m safety margin.
+        spin(2.0, [(0.0, 0.4, 0.35)])
+        stopped()
+        assert not paths[-1].poses, 'safety margin was not applied by the ROS node'
+        print('PASS safety margin stops before the physical footprint is blocked', flush=True)
 
         spin(2.0, [(0.0, 0.0, 0.35)])
         stopped()

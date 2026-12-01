@@ -4,6 +4,7 @@
 #include <cmath>
 #include <memory>
 #include <vector>
+#include <limits>
 
 #include <geometry_msgs/msg/transform_stamped.hpp>
 #include <geometry_msgs/msg/twist.hpp>
@@ -35,11 +36,13 @@ public:
     lookahead_ = declare_parameter<double>("lookahead_distance", 0.3);
     const double radius = declare_parameter<double>("robot_radius", 0.25);
     const double offset = declare_parameter<double>("footprint_offset", 0.15);
+    const double safety_margin = declare_parameter<double>("safety_margin", 0.20);
     if (!std::isfinite(radius) || radius <= 0.0 || !std::isfinite(offset) || offset < 0.0 ||
-        !std::isfinite(lookahead_) || lookahead_ <= 0.0) {
-      throw std::invalid_argument("Require positive robot_radius and nonnegative footprint_offset");
+        !std::isfinite(lookahead_) || lookahead_ <= 0.0 ||
+        !std::isfinite(safety_margin) || safety_margin < 0.0) {
+      throw std::invalid_argument("Require positive radius/lookahead and nonnegative footprint_offset/safety_margin");
     }
-    planner_.initEsdfMap(12.0, 12.0, 4.0, 0.1, Eigen::Vector3d::Zero(), radius, offset);
+    planner_.initEsdfMap(12.0, 12.0, 4.0, 0.1, Eigen::Vector3d::Zero(), radius + safety_margin, offset);
     output_ = create_publisher<nav_msgs::msg::Path>("/scan/local_path", 1);
     const auto request_topic = declare_parameter<std::string>("cmd_vel_request_topic", "");
     const auto command_topic = declare_parameter<std::string>("cmd_vel_topic", "/cmd_vel_nav");
@@ -287,6 +290,32 @@ private:
         complete_route = global_reference;
         trajectory = scan_planner::PlannerInterface::trajectoryPrefix(global_reference, std::max(1.5, lookahead_));
       }
+      // Continue a still-safe detour instead of reoptimizing it every cycle.
+      // Repeated solves can switch obstacle sides and drag a long lookahead
+      // back across the obstacle even though the prior route remains usable.
+      if (!valid && !near_goal && previous_route_.size() >= 2) {
+        size_t closest = 0;
+        double distance = std::numeric_limits<double>::infinity();
+        for (size_t i = 0; i < previous_route_.size(); ++i) {
+          const auto &p = previous_route_[i];
+          const double d = std::hypot(std::hypot(p.x - pose.x, p.y - pose.y), p.z - pose.z);
+          if (d < distance) { distance = d; closest = i; }
+        }
+        std::vector<scan_planner::PathPoint> remaining{pose};
+        if (distance < 0.6) {
+          remaining.insert(remaining.end(), previous_route_.begin() + closest + 1, previous_route_.end());
+          const auto &end = remaining.back();
+          auto candidate = scan_planner::PlannerInterface::trajectoryPrefix(remaining, std::max(1.5, lookahead_));
+          if (std::hypot(end.x - pose.x, end.y - pose.y) > 0.5 &&
+              planner_.trajectoryIsCollisionFree(candidate)) {
+            valid = true;
+            // Keep the original route anchor; storing the prepended live pose
+            // would accumulate a trail of old robot poses on every cycle.
+            complete_route = previous_route_;
+            trajectory = std::move(candidate);
+          }
+        }
+      }
       for (double horizon_length : {3.0, 2.0, 1.2, 0.7}) {
         if (valid) break;
         auto reference = scan_planner::PlannerInterface::trajectoryPrefix(points, horizon_length);
@@ -321,11 +350,25 @@ private:
         clearOutput("trajectory rejected or no solution"); return;
       }
       if (!near_goal) {
-        const auto tracking_prefix = scan_planner::PlannerInterface::trajectoryPrefix(trajectory, lookahead_);
-        const auto &target = tracking_prefix.back();
-        const double target_yaw = std::atan2(target.y - pose.y, target.x - pose.x);
-        if (!planner_.rotationIsCollisionFree(pose, pose.theta, target_yaw)) {
-          clearOutput("initial turn intersects obstacle"); return;
+        // A long lookahead can cut across the inside of a safe detour. Keep the
+        // configured distance in open space, but expose a shorter prefix when
+        // the direct approach to that target intersects the clearance envelope.
+        bool reachable_target = false;
+        const double minimum = std::min(lookahead_, 0.3);
+        for (double distance = lookahead_; ; distance = std::max(minimum, distance - 0.2)) {
+          const auto prefix = scan_planner::PlannerInterface::trajectoryPrefix(trajectory, distance);
+          const auto &target = prefix.back();
+          const double target_yaw = std::atan2(target.y - pose.y, target.x - pose.x);
+          if (planner_.trajectoryIsCollisionFree({pose, target}) &&
+              planner_.rotationIsCollisionFree(pose, pose.theta, target_yaw)) {
+            if (distance < lookahead_ - 1e-6) trajectory = prefix;
+            reachable_target = true;
+            break;
+          }
+          if (distance <= minimum) break;
+        }
+        if (!reachable_target) {
+          clearOutput("no collision-free approach to tracking target"); return;
         }
       }
       previous_route_ = complete_route;

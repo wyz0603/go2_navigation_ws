@@ -196,3 +196,46 @@ TEST(ScanPlanner, CommandRolloutUsesReferenceHeightAndRejectsInvalidInput)
   EXPECT_FALSE(planner.commandIsCollisionFree(robot, NAN, 0.0, 0.0));
   EXPECT_FALSE(planner.commandIsCollisionFree(robot, 0.1, 0.0, 0.0, {}, 0.3, 0.0));
 }
+
+TEST(ScanPlanner, SafetyMarginProtectsPathTurnAndCommand)
+{
+  scan_planner::PathPoint robot{};
+  robot.z = 0.35;
+  std::vector<scan_planner::ObstacleInfo> obstacles{{0.0f, 0.4f, 0.35f}};
+  std::vector<scan_planner::PathPoint> path(2, robot);
+  path.back().x = 0.5;
+  for (const double margin : {0.0, 0.2}) {
+    scan_planner::PlannerInterface planner;
+    planner.initEsdfMap(6, 6, 4, 0.1, Eigen::Vector3d::Zero(), 0.25 + margin, 0.15);
+    planner.setGridMapPos(robot);
+    planner.setObstacles(obstacles);
+    EXPECT_EQ(planner.trajectoryIsCollisionFree(path), margin == 0.0);
+    EXPECT_EQ(planner.rotationIsCollisionFree(robot, 0.0, 0.2), margin == 0.0);
+    EXPECT_EQ(planner.commandIsCollisionFree(robot, 0.1, 0.0, 0.0), margin == 0.0);
+  }
+}
+
+TEST(ScanGrid, RecenteringDoesNotMoveStaticObstacleBoundaries)
+{
+  plan_env::GridMapConfig config;
+  config.resolution = 0.1;
+  config.local_map_size = Eigen::Vector3d(6, 6, 4);
+  config.follow_robot_z = true;
+  config.inflation_radius = 0.45;
+  config.double_cylinder_offset = 0.15;
+  plan_env::GridMap grid(config);
+  const std::vector<Eigen::Vector3d> obstacles{{0.33, 0.27, 0.35}};
+  grid.updateLocalMap(Eigen::Vector3d(0, 0, 0.35), obstacles);
+  std::vector<plan_env::GridMap::CellState> baseline;
+  for (int x = -10; x <= 10; ++x)
+    for (int y = -10; y <= 10; ++y)
+      baseline.push_back(grid.queryDoubleCylinder(Eigen::Vector3d(x * 0.05, y * 0.05, 0.35), 0.6));
+  for (int shift = 1; shift <= 12; ++shift) {
+    grid.updateLocalMap(Eigen::Vector3d(shift * 0.013, shift * 0.017, 0.35), obstacles);
+    size_t index = 0;
+    for (int x = -10; x <= 10; ++x)
+      for (int y = -10; y <= 10; ++y)
+        EXPECT_EQ(grid.queryDoubleCylinder(Eigen::Vector3d(x * 0.05, y * 0.05, 0.35), 0.6),
+                  baseline[index++]);
+  }
+}

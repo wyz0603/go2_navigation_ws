@@ -36,14 +36,14 @@ def main():
     log_directory = FilePath(tempfile.mkdtemp(prefix='go2-tracking-safety-'))
     for package, executable, parameters in [
         ('scan_planner', 'scan_local_planner', {
-            'lookahead_distance': '0.4', 'cmd_vel_request_topic': '/cmd_vel_nav_requested'}),
+            'lookahead_distance': '1.8', 'safety_margin': '0.20', 'cmd_vel_request_topic': '/cmd_vel_nav_requested'}),
         ('octo_planner', 'go2_path_follower', {
             'path_topic': '/jie/planned_path', 'local_path_topic': '/scan/local_path',
             'start_navigation_topic': '/jie/start_navigation', 'stop_navigation_topic': '/jie/stop_navigation',
             'controller_active_topic': '/jie/controller_active', 'cmd_vel_topic': '/cmd_vel_nav_requested',
             'map_frame': 'world', 'base_frame': 'base', 'robot_center_offset_x': '0.0',
             'enable_tracking_debug_view': 'false', 'enable_lateral_motion': 'false',
-            'lookahead_distance': '0.4', 'linear_gain': '1.8', 'heading_gain': '1.2',
+            'lookahead_distance': '1.8', 'linear_gain': '1.8', 'heading_gain': '1.2',
             'cross_track_angular_gain': '0.5', 'max_linear_speed': '0.6', 'max_angular_speed': '0.6',
             'goal_position_tolerance': '0.12', 'goal_yaw_tolerance': '0.2'}),
         ('go2_rl_controller', 'command_mux', {}),
@@ -82,7 +82,7 @@ def main():
             cx, cy = x + sign * 0.15 * math.cos(yaw), y + sign * 0.15 * math.sin(yaw)
             clearance = min(math.hypot(cx - ox, cy - oy) for ox, oy, _ in obstacles)
             minimum_clearance = min(minimum_clearance, clearance)
-            assert clearance >= 0.25, f'robot footprint entered obstacle at {(x, y)}'
+            assert clearance >= 0.40, f'robot lost obstacle clearance at {(x, y)}'
         maximum_detour = max(maximum_detour, abs(y))
         stamp = node.get_clock().now().to_msg()
         transform = TransformStamped()

@@ -49,6 +49,10 @@ void GridMap::updateLocalMap(const Eigen::Vector3d& current_position,
   if (!config_.follow_robot_z) {
     origin_.z() = config_.ground_height;
   }
+  // Keep voxel boundaries fixed in world coordinates. Otherwise recentering
+  // by a fraction of a cell can invalidate a previously collision-free brake
+  // rollout even with a static, unchanged obstacle cloud.
+  origin_ = ((origin_ / config_.resolution).array().floor() * config_.resolution).matrix();
   max_boundary_ = origin_ + voxel_num_.cast<double>() * config_.resolution;
 
   // 输入点云被认为是准确的：不滤波、不概率更新、不做射线投射。
