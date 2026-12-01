@@ -285,7 +285,7 @@ private:
       std::vector<scan_planner::PathPoint> complete_route;
       if (valid) {
         complete_route = global_reference;
-        trajectory = scan_planner::PlannerInterface::trajectoryPrefix(global_reference, 1.5);
+        trajectory = scan_planner::PlannerInterface::trajectoryPrefix(global_reference, std::max(1.5, lookahead_));
       }
       for (double horizon_length : {3.0, 2.0, 1.2, 0.7}) {
         if (valid) break;
@@ -297,7 +297,7 @@ private:
         complete_route = trajectory;
         // Execute only the near prefix and validate every segment against the
         // full robot footprint; never relax collision or out-of-map checks.
-        trajectory = scan_planner::PlannerInterface::trajectoryPrefix(trajectory, 1.5);
+        trajectory = scan_planner::PlannerInterface::trajectoryPrefix(trajectory, std::max(1.5, lookahead_));
         if (planner_.trajectoryIsCollisionFree(trajectory)) {
           valid = true;
           break;
