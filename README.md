@@ -19,9 +19,14 @@ ros2 launch go2_bringup accessible.launch.py
 
 ## 工程结构
 
-- `src/<package>/`：10 个 ROS 包，直接单层放置
+- `src/<package>/`：10 个 ROS 包，直接单层放置（已精简移除未使用的演示、Web 与厂商库资源）
 - `tools/`：Gazebo 场景导出与 PCD 地图生成
 - `docs/`：构建、启动与地图说明
+
+主要特性：
+- RViz2 **3D Goal Pose** 交互选点与按楼层分色、不透明薄片化可通行区域显示（主连通域滤波去除孤立干扰）
+- `jie_path_node` 缓存占据体素与边界，仅对支撑体素上方候选单元评估可通行性，加速 OctoMap 预处理
+- `jie_octomap` 保留 PCD 导入、地图包管理与地图查看 GUI 工具
 
 ## 文档
 

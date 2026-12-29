@@ -10,11 +10,11 @@
 source /opt/ros/jazzy/setup.bash
 rosdep install --from-paths src --ignore-src -r -y
 source tools/setup_workspace.sh
-colcon build --symlink-install --packages-up-to go2_bringup octo_planner
+colcon build --symlink-install
 source tools/setup_workspace.sh
 ```
 
-新增或重编译 ROS 包后，已打开的终端也要重新执行 `source tools/setup_workspace.sh`，更新当前包搜索路径。构建会包含 `scan_planner`，点云处理使用 `sensor_msgs_py`、NumPy 和 SciPy。
+全部 C++ 包默认以 `Release` 模式构建。新增或重编译 ROS 包后，已打开的终端也要重新执行 `source tools/setup_workspace.sh`，更新当前包搜索路径。构建会包含 `scan_planner` 与精简后的 `jie_octomap`，点云处理使用 `sensor_msgs_py`、NumPy 和 SciPy。
 
 ## 地图与启动
 
@@ -70,13 +70,14 @@ SCAN 以 5 Hz 生成局部路径。实时碰撞检查确认全局参考段通畅
 
 RViz 的 `SCAN Local Path` 显示橙色局部路径。取消导航可发布 `/jie/stop_navigation` 的 `std_msgs/msg/Bool`，将 `data` 设为 `true`。
 
-隔离集成验证在独立 ROS 域运行，覆盖绕障、阻塞停车、恢复、传感器超时、规划进程退出和目标结束。
+隔离集成与单元测试在独立 ROS 域运行，覆盖全局平滑、地形过滤、绕障、阻塞停车、恢复、传感器超时、规划进程退出和目标结束。
 
 ```bash
 source tools/setup_workspace.sh
-ROS_DOMAIN_ID=81 python3 src/scan_planner/tests/test_navigation_integration.py
-ROS_DOMAIN_ID=82 python3 src/scan_planner/tests/test_tracking_safety.py
-ROS_DOMAIN_ID=83 python3 src/scan_planner/tests/test_tracking_safety.py --blocked-reconnection
-colcon test --packages-select scan_planner
-colcon test-result --test-result-base build/scan_planner --verbose
+colcon test --packages-select go2_bringup octo_planner scan_planner
+colcon test-result --verbose
+ROS_DOMAIN_ID=83 python3 src/octo_planner/tests/test_global_path_ros.py
+ROS_DOMAIN_ID=84 python3 src/scan_planner/tests/test_navigation_integration.py
+ROS_DOMAIN_ID=85 python3 src/scan_planner/tests/test_tracking_safety.py
+ROS_DOMAIN_ID=86 python3 src/scan_planner/tests/test_tracking_safety.py --blocked-reconnection
 ```

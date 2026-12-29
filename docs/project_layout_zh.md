@@ -10,9 +10,9 @@ go2_navigation_ws/
 │   ├── go2_gazebo/        Gazebo 插件和 ROS 桥接
 │   ├── go2_rl_controller/ Go2 策略控制与速度仲裁
 │   ├── go2_rl_interfaces/ 控制消息接口
-│   ├── jie_octomap/       OctoMap 导入与编辑工具
+│   ├── jie_octomap/       PCD 导入、地图包管理与查看 GUI 工具
 │   ├── jie_map_msgs/      jie_3d_nav 地图消息
-│   ├── octo_planner/      jie_3d_nav 三维 A* 与 D1 路径跟踪
+│   ├── octo_planner/      jie_3d_nav 三维 A*、路径平滑与 D1 路径跟踪
 │   ├── scan_planner/      SCAN B 样条局部避障与碰撞检查
 │   └── robot_sim_worlds/  Gazebo 场景
 ├── tools/                 场景导出与 PCD 地图生成
@@ -46,15 +46,26 @@ SCAN 根据实时雷达和全局路径生成经过碰撞检查的局部路径，
 
 文件名中的 `5cm` 表示 PCD 采样间距；OctoMap 分辨率默认 0.2 m。导航可用 `pcd_path:=/absolute/path/to/map.pcd` 指定其他地图。
 
+`go2_bringup` 提供 RViz2 **3D Goal Pose** 工具插件，`jie_path_node` 发布按楼层分色、主连通域滤波后的可通行薄片显示。节点在加载或编辑 OctoMap 后缓存占据体素集合与地图边界，仅围绕支撑体素上方生成候选单元评估可通行性，加速地图预处理。
+
 ## 构建与启动
 
 ```bash
 source /opt/ros/jazzy/setup.bash
 rosdep install --from-paths src --ignore-src -r -y
 source tools/setup_workspace.sh
-colcon build --symlink-install --packages-up-to go2_bringup octo_planner
+colcon build --symlink-install
 source tools/setup_workspace.sh
 ros2 launch go2_bringup sim.launch.py navigation:=true
 ```
 
+全部 C++ 包在未显式指定构建类型时默认使用 `Release` 模式，不包含冗余调试符号。
+
 三层坡道使用 `ros2 launch go2_bringup accessible.launch.py`。
+
+PCD 导入与地图查看 GUI：
+
+```bash
+ros2 launch jie_octomap import_pcd_map.launch.py
+ros2 launch jie_octomap map_manager.launch.py
+```

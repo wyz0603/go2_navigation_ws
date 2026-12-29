@@ -3,7 +3,7 @@
 <package format="3">
   <name>jie_octomap</name>
   <version>0.0.0</version>
-  <description>Combined OctoMap tools, map package manager, import GUIs, and navigation map viewers.</description>
+  <description>OctoMap PCD import, package manager, and map viewer GUI tools.</description>
   <maintainer email="zhangwanjie@126.com">robot</maintainer>
   <license>MIT</license>
 
@@ -12,29 +12,24 @@
 
   <depend>ament_index_python</depend>
   <depend>builtin_interfaces</depend>
-  <depend>geometry_msgs</depend>
-  <depend>nav_msgs</depend>
+  <depend>jie_map_msgs</depend>
   <depend>octomap</depend>
   <depend>octomap_msgs</depend>
   <depend>rcl_interfaces</depend>
-  <depend>jie_map_msgs</depend>
   <depend>rclcpp</depend>
   <depend>rclpy</depend>
-  <depend>sensor_msgs</depend>
   <depend>sensor_msgs_py</depend>
   <depend>std_msgs</depend>
   <depend>tf2_msgs</depend>
   <depend>tf2_ros</depend>
-  <depend>tinyxml2</depend>
   <depend>visualization_msgs</depend>
 
   <exec_depend>launch</exec_depend>
   <exec_depend>launch_ros</exec_depend>
   <exec_depend>python3-numpy</exec_depend>
-  <exec_depend>python3-pil</exec_depend>
   <exec_depend>python3-pyqt5</exec_depend>
+  <exec_depend>python3-scipy</exec_depend>
   <exec_depend>python3-yaml</exec_depend>
-  <exec_depend>rviz2</exec_depend>
 
   <test_depend>ament_lint_auto</test_depend>
   <test_depend>ament_lint_common</test_depend>

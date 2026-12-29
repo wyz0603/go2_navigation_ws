@@ -294,6 +294,7 @@ private:
     }
     map_ready_ = true;
     last_octomap_hash_ = map_hash;
+    refreshOctreeCache();
     clearNavigationStateAndPublish(msg->header.frame_id);
     rebuildPreblockedCells();
     rebuildDerivedLayers();
@@ -325,6 +326,7 @@ private:
     octree_ = edited_tree;
     map_ready_ = true;
     last_octomap_hash_ = 0;
+    refreshOctreeCache();
     if (!msg->header.frame_id.empty()) {
       set_parameter(rclcpp::Parameter("frame_id", msg->header.frame_id));
     }
@@ -463,9 +465,53 @@ private:
     RCLCPP_INFO(get_logger(), "Cleared start, goal, and previous path after OctoMap update.");
   }
 
+  void refreshOctreeCache()
+  {
+    occupied_cells_.clear();
+    metric_min_x_ = metric_min_y_ = metric_min_z_ = 0.0;
+    metric_max_x_ = metric_max_y_ = metric_max_z_ = 0.0;
+    cached_resolution_ = 0.0;
+    if (!octree_) {
+      return;
+    }
+
+    cached_resolution_ = octree_->getResolution();
+    octree_->getMetricMin(metric_min_x_, metric_min_y_, metric_min_z_);
+    octree_->getMetricMax(metric_max_x_, metric_max_y_, metric_max_z_);
+
+    for (auto it = octree_->begin_leafs(); it != octree_->end_leafs(); ++it) {
+      if (!octree_->isNodeOccupied(*it)) {
+        continue;
+      }
+      const double size = it.getSize();
+      if (size <= cached_resolution_ * 1.01) {
+        occupied_cells_.insert(worldToGrid(it.getX(), it.getY(), it.getZ()));
+      } else {
+        const double half = size * 0.5;
+        const int steps = std::max(1, static_cast<int>(std::round(size / cached_resolution_)));
+        const double start_x = it.getX() - half + 0.5 * cached_resolution_;
+        const double start_y = it.getY() - half + 0.5 * cached_resolution_;
+        const double start_z = it.getZ() - half + 0.5 * cached_resolution_;
+        for (int ix = 0; ix < steps; ++ix) {
+          for (int iy = 0; iy < steps; ++iy) {
+            for (int iz = 0; iz < steps; ++iz) {
+              occupied_cells_.insert(worldToGrid(
+                  start_x + ix * cached_resolution_,
+                  start_y + iy * cached_resolution_,
+                  start_z + iz * cached_resolution_));
+            }
+          }
+        }
+      }
+    }
+    RCLCPP_INFO(
+      get_logger(), "OctoMap cache refreshed: occupied_voxels=%zu resolution=%.3f",
+      occupied_cells_.size(), cached_resolution_);
+  }
+
   GridIndex worldToGrid(double x, double y, double z) const
   {
-    const double r = octree_->getResolution();
+    const double r = cached_resolution_ > 0.0 ? cached_resolution_ : octree_->getResolution();
     return GridIndex{
       static_cast<int>(std::floor(x / r)),
       static_cast<int>(std::floor(y / r)),
@@ -474,7 +520,7 @@ private:
 
   octomap::point3d gridToWorld(const GridIndex & idx) const
   {
-    const double r = octree_->getResolution();
+    const double r = cached_resolution_ > 0.0 ? cached_resolution_ : octree_->getResolution();
     return octomap::point3d(
       static_cast<float>((static_cast<double>(idx.x) + 0.5) * r),
       static_cast<float>((static_cast<double>(idx.y) + 0.5) * r),
@@ -483,13 +529,13 @@ private:
 
   bool isInsideMetricBounds(const GridIndex & idx) const
   {
-    double min_x, min_y, min_z, max_x, max_y, max_z;
-    octree_->getMetricMin(min_x, min_y, min_z);
-    octree_->getMetricMax(max_x, max_y, max_z);
     const auto p = gridToWorld(idx);
-    return p.x() >= static_cast<float>(min_x) && p.x() <= static_cast<float>(max_x) &&
-           p.y() >= static_cast<float>(min_y) && p.y() <= static_cast<float>(max_y) &&
-           p.z() >= static_cast<float>(min_z) && p.z() <= static_cast<float>(max_z);
+    return p.x() >= static_cast<float>(metric_min_x_) &&
+           p.x() <= static_cast<float>(metric_max_x_) &&
+           p.y() >= static_cast<float>(metric_min_y_) &&
+           p.y() <= static_cast<float>(metric_max_y_) &&
+           p.z() >= static_cast<float>(metric_min_z_) &&
+           p.z() <= static_cast<float>(metric_max_z_);
   }
 
   bool hasGroundSupport(
@@ -555,12 +601,7 @@ private:
 
   bool isOccupiedCell(const GridIndex & idx) const
   {
-    if (!isInsideMetricBounds(idx)) {
-      return false;
-    }
-    const auto p = gridToWorld(idx);
-    const octomap::OcTreeNode * node = octree_->search(p);
-    return node && octree_->isNodeOccupied(node);
+    return isInsideMetricBounds(idx) && occupied_cells_.find(idx) != occupied_cells_.end();
   }
 
   bool hasNonOccupiedNeighborSameLevel(const GridIndex & idx) const
@@ -642,11 +683,8 @@ private:
     }
 
     std::unordered_set<GridIndex, GridIndexHash> candidates;
-    for (auto it = octree_->begin_leafs(); it != octree_->end_leafs(); ++it) {
-      if (!octree_->isNodeOccupied(*it)) {
-        continue;
-      }
-      const GridIndex occ = worldToGrid(it.getX(), it.getY(), it.getZ());
+    candidates.reserve(occupied_cells_.size() * 2);
+    for (const auto & occ : occupied_cells_) {
       for (int dx = -1; dx <= 1; ++dx) {
         for (int dy = -1; dy <= 1; ++dy) {
           if (dx == 0 && dy == 0) {
@@ -894,26 +932,45 @@ private:
     const double robot_radius = get_parameter("robot_radius").as_double();
     const bool lowest_traversable_only = get_parameter("lowest_traversable_only").as_bool();
 
-    double min_x, min_y, min_z, max_x, max_y, max_z;
-    octree_->getMetricMin(min_x, min_y, min_z);
-    octree_->getMetricMax(max_x, max_y, max_z);
-    const GridIndex min_idx = worldToGrid(min_x, min_y, min_z);
-    const GridIndex max_idx = worldToGrid(max_x, max_y, max_z);
-
-    for (int x = min_idx.x; x <= max_idx.x; ++x) {
-      for (int y = min_idx.y; y <= max_idx.y; ++y) {
-        for (int z = min_idx.z; z <= max_idx.z; ++z) {
-          const GridIndex idx{x, y, z};
-          if (!isInsideMetricBounds(idx) || isOccupiedCell(idx)) {
-            continue;
+    if (require_ground_support && !lowest_traversable_only) {
+      const int max_dz = strict_direct_ground_support ? 1 : std::max(1, support_depth_cells);
+      std::unordered_set<GridIndex, GridIndexHash> candidates;
+      candidates.reserve(occupied_cells_.size());
+      for (const auto & occ : occupied_cells_) {
+        for (int dz = 1; dz <= max_dz; ++dz) {
+          const GridIndex cand{occ.x, occ.y, occ.z + dz};
+          if (isInsideMetricBounds(cand) && occupied_cells_.find(cand) == occupied_cells_.end()) {
+            candidates.insert(cand);
           }
-          if (isCellTraversable(
-              idx, robot_radius, require_ground_support, strict_direct_ground_support,
-              support_xy_radius_cells, support_depth_cells))
-          {
-            traversable_cells_.insert(idx);
-            if (lowest_traversable_only) {
-              break;
+        }
+      }
+      for (const auto & idx : candidates) {
+        if (isCellTraversable(
+            idx, robot_radius, require_ground_support, strict_direct_ground_support,
+            support_xy_radius_cells, support_depth_cells))
+        {
+          traversable_cells_.insert(idx);
+        }
+      }
+    } else {
+      const GridIndex min_idx = worldToGrid(metric_min_x_, metric_min_y_, metric_min_z_);
+      const GridIndex max_idx = worldToGrid(metric_max_x_, metric_max_y_, metric_max_z_);
+
+      for (int x = min_idx.x; x <= max_idx.x; ++x) {
+        for (int y = min_idx.y; y <= max_idx.y; ++y) {
+          for (int z = min_idx.z; z <= max_idx.z; ++z) {
+            const GridIndex idx{x, y, z};
+            if (!isInsideMetricBounds(idx) || isOccupiedCell(idx)) {
+              continue;
+            }
+            if (isCellTraversable(
+                idx, robot_radius, require_ground_support, strict_direct_ground_support,
+                support_xy_radius_cells, support_depth_cells))
+            {
+              traversable_cells_.insert(idx);
+              if (lowest_traversable_only) {
+                break;
+              }
             }
           }
         }
@@ -1104,8 +1161,7 @@ private:
           if (preblocked_cells_.find(nearby_idx) != preblocked_cells_.end()) {
             return false;
           }
-          const octomap::OcTreeNode * node = octree_->search(p);
-          if (node && octree_->isNodeOccupied(node)) {
+          if (isOccupiedCell(nearby_idx)) {
             // Allow adjacent 1-voxel climbable stair steps at dz == 0 when the space above
             // that step (nz + 1 and nz + 2) is clear for the robot to step up onto it.
             if (dz == 0) {
@@ -1430,6 +1486,14 @@ private:
   geometry_msgs::msg::PointStamped goal_point_;
   geometry_msgs::msg::PoseStamped goal_pose_;
   std::shared_ptr<octomap::OcTree> octree_;
+  std::unordered_set<GridIndex, GridIndexHash> occupied_cells_;
+  double metric_min_x_{0.0};
+  double metric_min_y_{0.0};
+  double metric_min_z_{0.0};
+  double metric_max_x_{0.0};
+  double metric_max_y_{0.0};
+  double metric_max_z_{0.0};
+  double cached_resolution_{0.0};
   std::unordered_set<GridIndex, GridIndexHash> traversable_cells_;
   std::unordered_set<GridIndex, GridIndexHash> preblocked_cells_;
   std::unordered_set<GridIndex, GridIndexHash> external_preblocked_cells_;
