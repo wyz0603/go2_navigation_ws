@@ -37,4 +37,11 @@ install(FILES resource/${PROJECT_NAME}
   DESTINATION share/ament_index/resource_index/packages)
 install(FILES package.xml DESTINATION share/${PROJECT_NAME})
 
+if(BUILD_TESTING)
+  find_package(ament_cmake_gtest REQUIRED)
+  ament_add_gtest(test_path_smoothing tests/test_path_smoothing.cpp)
+  target_include_directories(test_path_smoothing PRIVATE src)
+  target_link_libraries(test_path_smoothing octomap)
+endif()
+
 ament_package()

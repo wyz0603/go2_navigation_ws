@@ -25,6 +25,10 @@ jie_path_node:
     risk_cost_topic: /jie/risk_cost_cells
     frame_id: world
     robot_radius: 0.35
+    smooth_global_path: true
+    smoothing_radius: 0.35
+    path_sample_spacing: 0.05
+    shortcut_max_distance: 2.0
     max_iterations: 300000
     snap_search_radius_cells: 12
     require_ground_support: true
@@ -42,9 +46,11 @@ go2_path_follower:
   ros__parameters:
     use_sim_time: true
     path_topic: /jie/planned_path
+    local_path_topic: /scan/local_path
+    local_path_timeout: 1.0
     start_navigation_topic: /jie/start_navigation
     stop_navigation_topic: /jie/stop_navigation
-    cmd_vel_topic: /cmd_vel_nav
+    cmd_vel_topic: /cmd_vel_nav_requested
     manual_cmd_vel_topic: /cmd_vel_teleop
     tracking_point_marker_topic: /jie/tracking_point_marker
     controller_active_topic: /jie/controller_active
@@ -57,21 +63,22 @@ go2_path_follower:
     robot_center_offset_z: 0.0
     require_start_command: true
     control_frequency: 20.0
-    lookahead_distance: 0.55
+    lookahead_distance: 1.8
     tracking_point_reached_xy_tolerance: 0.30
     tracking_point_marker_scale: 0.28
     enable_tracking_debug_view: false
     goal_position_tolerance: 0.12
     goal_yaw_tolerance: 0.20
-    linear_gain: 1.0
+    # Tracking gains retain the 0.6 m/s cruise limit with 1.8 m lookahead.
+    linear_gain: 1.8
     lateral_gain: 0.8
-    heading_gain: 0.8
+    heading_gain: 1.2
     cross_track_angular_gain: 0.5
-    final_yaw_gain: 0.3
+    final_yaw_gain: 1.5
     enable_lateral_motion: false
-    max_linear_speed: 0.25
+    max_linear_speed: 0.60
     max_lateral_speed: 0.15
-    max_angular_speed: 0.35
+    max_angular_speed: 0.60
     align_final_yaw: true
     linear_deadband: 0.04
     lateral_deadband: 0.04
@@ -92,3 +99,28 @@ jie_go2_navigation:
     start_navigation_topic: /jie/start_navigation
     stop_navigation_topic: /jie/stop_navigation
     navigation_mode_service: /go2/set_navigation
+
+scan_local_planner:
+  ros__parameters:
+    cmd_vel_request_topic: /cmd_vel_nav_requested
+    cmd_vel_topic: /cmd_vel_nav
+    max_linear_speed: 0.6
+    use_sim_time: true
+    world_frame: world
+    base_frame: base
+    robot_radius: 0.25
+    safety_margin: 0.20
+    footprint_offset: 0.15
+    lookahead_distance: 1.8
+
+obstacle_height_filter:
+  ros__parameters:
+    use_sim_time: true
+    world_frame: world
+    base_frame: base
+    min_relative_height: -0.25
+    max_relative_height: 0.45
+    ground_clearance: 0.35
+    max_step_height: 0.45
+    terrain_tolerance: 0.08
+    terrain_radius: 0.15
