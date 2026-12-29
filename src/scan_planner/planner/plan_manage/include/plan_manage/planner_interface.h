@@ -15,7 +15,6 @@
 #include <memory>
 #include <vector>
 
-#include "Bspline.h"
 #include <bspline_opt/bspline_optimizer.h>
 #include <bspline_opt/uniform_bspline.h>
 #include <plan_env/grid_map.h>

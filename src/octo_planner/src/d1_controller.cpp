@@ -7,8 +7,6 @@
 #include <string>
 #include <vector>
 
-#include <opencv2/opencv.hpp>
-
 #include "geometry_msgs/msg/pose_stamped.hpp"
 #include "geometry_msgs/msg/twist.hpp"
 #include "nav_msgs/msg/path.hpp"
@@ -58,10 +56,6 @@ public:
     declare_parameter<double>("lookahead_distance", 0.20);
     declare_parameter<double>("tracking_point_reached_xy_tolerance", 0.20);
     declare_parameter<double>("tracking_point_marker_scale", 0.28);
-    declare_parameter<bool>("enable_tracking_debug_view", true);
-    declare_parameter<int>("tracking_debug_view_size_px", 640);
-    declare_parameter<double>("tracking_debug_view_pixels_per_meter", 80.0);
-    declare_parameter<double>("tracking_debug_view_frequency", 10.0);
     declare_parameter<double>("goal_position_tolerance", 0.05);
     declare_parameter<double>("goal_yaw_tolerance", 0.10);
     declare_parameter<double>("linear_gain", 1.5);
@@ -126,11 +120,6 @@ public:
     control_timer_ = create_wall_timer(
       std::chrono::duration_cast<std::chrono::milliseconds>(period),
       std::bind(&D1ControllerNode::onControlTimer, this));
-    const double debug_view_frequency = get_parameter("tracking_debug_view_frequency").as_double();
-    const auto debug_period = std::chrono::duration<double>(1.0 / std::max(1.0, debug_view_frequency));
-    debug_view_timer_ = create_wall_timer(
-      std::chrono::duration_cast<std::chrono::milliseconds>(debug_period),
-      std::bind(&D1ControllerNode::renderTrackingDebugView, this));
 
     RCLCPP_INFO(
       get_logger(),
@@ -612,159 +601,6 @@ private:
     tracking_marker_pub_->publish(marker);
   }
 
-  void renderTrackingDebugView()
-  {
-    try {
-      renderTrackingDebugViewImpl();
-    } catch (const std::exception & ex) {
-      RCLCPP_WARN_THROTTLE(
-        get_logger(), *get_clock(), 2000, "OpenCV tracking debug view exception: %s", ex.what());
-    }
-  }
-
-  void renderTrackingDebugViewImpl()
-  {
-    if (!get_parameter("enable_tracking_debug_view").as_bool() || debug_view_disabled_) {
-      return;
-    }
-    if (global_plan_.empty()) {
-      return;
-    }
-
-    RobotPose2D robot_pose;
-    if (!lookupRobotPose2D(robot_pose)) {
-      return;
-    }
-
-    const int image_size =
-      std::max(240, static_cast<int>(get_parameter("tracking_debug_view_size_px").as_int()));
-    const double pixels_per_meter =
-      std::max(10.0, get_parameter("tracking_debug_view_pixels_per_meter").as_double());
-    const cv::Point center(image_size / 2, image_size / 2);
-    cv::Mat image(image_size, image_size, CV_8UC3, cv::Scalar(18, 24, 28));
-
-    cv::line(image, cv::Point(center.x, 0), cv::Point(center.x, image_size), cv::Scalar(48, 64, 70), 1);
-    cv::line(image, cv::Point(0, center.y), cv::Point(image_size, center.y), cv::Scalar(48, 64, 70), 1);
-    cv::arrowedLine(
-      image, center, cv::Point(center.x, center.y - 58), cv::Scalar(230, 230, 230), 2,
-      cv::LINE_AA, 0, 0.25);
-    cv::circle(image, center, 8, cv::Scalar(230, 230, 230), -1, cv::LINE_AA);
-    cv::putText(
-      image, "robot +X", cv::Point(center.x + 10, center.y - 62),
-      cv::FONT_HERSHEY_SIMPLEX, 0.5, cv::Scalar(230, 230, 230), 1, cv::LINE_AA);
-
-    std::vector<cv::Point> projected_points;
-    projected_points.reserve(global_plan_.size());
-    for (const auto & pose : global_plan_) {
-      projected_points.push_back(projectPlanPoint(robot_pose, pose, center, pixels_per_meter));
-    }
-
-    for (std::size_t i = 1; i < projected_points.size(); ++i) {
-      cv::line(image, projected_points[i - 1], projected_points[i], cv::Scalar(120, 120, 120), 1, cv::LINE_AA);
-    }
-    for (const auto & point : projected_points) {
-      cv::circle(image, point, 3, cv::Scalar(90, 210, 90), -1, cv::LINE_AA);
-    }
-
-    if (target_index_ >= 0 && target_index_ < static_cast<int>(projected_points.size())) {
-      const auto target_point = projected_points[static_cast<std::size_t>(target_index_)];
-      cv::circle(image, target_point, 12, cv::Scalar(0, 0, 255), 2, cv::LINE_AA);
-      cv::circle(image, target_point, 4, cv::Scalar(0, 0, 255), -1, cv::LINE_AA);
-    }
-
-    double final_yaw_error = 0.0;
-    if (drawFinalGoalYaw(image, robot_pose, center, pixels_per_meter, final_yaw_error)) {
-      char goal_yaw_text[160];
-      std::snprintf(
-        goal_yaw_text, sizeof(goal_yaw_text), "goal yaw err: %.1f deg",
-        final_yaw_error * 180.0 / M_PI);
-      cv::putText(
-        image, goal_yaw_text,
-        cv::Point(16, 108), cv::FONT_HERSHEY_SIMPLEX, 0.55, cv::Scalar(0, 230, 255), 1,
-        cv::LINE_AA);
-    }
-
-    cv::putText(
-      image, "tracking index: " + std::to_string(target_index_),
-      cv::Point(16, 28), cv::FONT_HERSHEY_SIMPLEX, 0.65, cv::Scalar(80, 190, 255), 2,
-      cv::LINE_AA);
-    char pose_text[160];
-    std::snprintf(
-      pose_text, sizeof(pose_text), "robot map: x=%.2f y=%.2f yaw=%.1f deg",
-      robot_pose.x, robot_pose.y, robot_pose.yaw * 180.0 / M_PI);
-    cv::putText(
-      image, pose_text,
-      cv::Point(16, 56), cv::FONT_HERSHEY_SIMPLEX, 0.55, cv::Scalar(220, 220, 220), 1,
-      cv::LINE_AA);
-    char cmd_text[160];
-    std::snprintf(
-      cmd_text, sizeof(cmd_text), "cmd vel: x=%.3f y=%.3f wz=%.3f",
-      last_cmd_vel_.linear.x, last_cmd_vel_.linear.y, last_cmd_vel_.angular.z);
-    cv::putText(
-      image, cmd_text,
-      cv::Point(16, 82), cv::FONT_HERSHEY_SIMPLEX, 0.55, cv::Scalar(120, 230, 255), 1,
-      cv::LINE_AA);
-    cv::putText(
-      image, "top = robot forward, red = current target",
-      cv::Point(16, image_size - 18), cv::FONT_HERSHEY_SIMPLEX, 0.5, cv::Scalar(180, 200, 210), 1,
-      cv::LINE_AA);
-
-    try {
-      cv::imshow("d1_controller_xy_tracking", image);
-      cv::waitKey(1);
-    } catch (const cv::Exception & ex) {
-      debug_view_disabled_ = true;
-      RCLCPP_WARN(get_logger(), "Disable OpenCV tracking debug view: %s", ex.what());
-    }
-  }
-
-  cv::Point projectPlanPoint(
-    const RobotPose2D & robot_pose,
-    const geometry_msgs::msg::PoseStamped & pose,
-    const cv::Point & center,
-    double pixels_per_meter) const
-  {
-    const double dx_map = pose.pose.position.x - robot_pose.x;
-    const double dy_map = pose.pose.position.y - robot_pose.y;
-    const double cos_yaw = std::cos(robot_pose.yaw);
-    const double sin_yaw = std::sin(robot_pose.yaw);
-    const double base_x = cos_yaw * dx_map + sin_yaw * dy_map;
-    const double base_y = -sin_yaw * dx_map + cos_yaw * dy_map;
-
-    return cv::Point(
-      static_cast<int>(std::round(center.x - base_y * pixels_per_meter)),
-      static_cast<int>(std::round(center.y - base_x * pixels_per_meter)));
-  }
-
-  bool drawFinalGoalYaw(
-    cv::Mat & image,
-    const RobotPose2D & robot_pose,
-    const cv::Point & center,
-    double pixels_per_meter,
-    double & yaw_error) const
-  {
-    if (global_plan_.empty()) {
-      return false;
-    }
-
-    const auto & final_pose = global_plan_.back();
-    const cv::Point final_point =
-      projectPlanPoint(robot_pose, final_pose, center, pixels_per_meter);
-    const double goal_yaw = tf2::getYaw(final_pose.pose.orientation);
-    yaw_error = normalizeAngle(goal_yaw - robot_pose.yaw);
-    const double goal_yaw_in_robot_frame = yaw_error;
-    const double arrow_length_px = std::max(26.0, pixels_per_meter * 0.35);
-    const cv::Point arrow_end(
-      static_cast<int>(std::round(final_point.x - std::sin(goal_yaw_in_robot_frame) * arrow_length_px)),
-      static_cast<int>(std::round(final_point.y - std::cos(goal_yaw_in_robot_frame) * arrow_length_px)));
-
-    cv::circle(image, final_point, 10, cv::Scalar(0, 230, 255), 2, cv::LINE_AA);
-    cv::arrowedLine(
-      image, final_point, arrow_end, cv::Scalar(0, 230, 255), 2,
-      cv::LINE_AA, 0, 0.30);
-    return true;
-  }
-
   void trackFinalPose(
     const geometry_msgs::msg::PoseStamped & final_pose_base,
     const geometry_msgs::msg::PoseStamped & final_pose_map)
@@ -874,7 +710,6 @@ private:
 
   void publishCmd(const geometry_msgs::msg::Twist & cmd_vel)
   {
-    last_cmd_vel_ = cmd_vel;
     cmd_pub_->publish(cmd_vel);
   }
 
@@ -1023,7 +858,6 @@ private:
   rclcpp::Publisher<visualization_msgs::msg::Marker>::SharedPtr tracking_marker_pub_;
   rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr controller_active_pub_;
   rclcpp::TimerBase::SharedPtr control_timer_;
-  rclcpp::TimerBase::SharedPtr debug_view_timer_;
 
   std::vector<geometry_msgs::msg::PoseStamped> global_plan_;
   std::vector<geometry_msgs::msg::PoseStamped> pending_plan_;
@@ -1035,11 +869,9 @@ private:
   int target_index_;
   bool pose_adjusting_;
   bool goal_reached_;
-  bool debug_view_disabled_{false};
   bool controller_active_state_{false};
   bool controller_active_state_initialized_{false};
   std::string active_base_frame_;
-  geometry_msgs::msg::Twist last_cmd_vel_;
 };
 
 int main(int argc, char ** argv)

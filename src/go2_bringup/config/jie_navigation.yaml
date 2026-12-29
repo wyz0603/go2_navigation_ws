@@ -66,7 +66,6 @@ go2_path_follower:
     lookahead_distance: 1.8
     tracking_point_reached_xy_tolerance: 0.30
     tracking_point_marker_scale: 0.28
-    enable_tracking_debug_view: false
     goal_position_tolerance: 0.12
     goal_yaw_tolerance: 0.20
     # Tracking gains retain the 0.6 m/s cruise limit with 1.8 m lookahead.

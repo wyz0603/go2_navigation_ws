@@ -95,9 +95,7 @@ public:
     map_ready_(false),
     has_start_(false),
     has_goal_(false),
-    planning_in_progress_(false),
-    plan_seq_(0),
-    last_success_seq_(0)
+    planning_in_progress_(false)
   {
     declare_parameter<std::string>("octomap_topic", "/octomap");
     declare_parameter<std::string>("start_topic", "/start_point");
@@ -428,13 +426,10 @@ private:
       return;
     }
     planning_in_progress_ = true;
-    ++plan_seq_;
     const bool ok = planAndPublish();
     planning_in_progress_ = false;
     if (!ok) {
       RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 2000, "A* planning failed.");
-    } else {
-      last_success_seq_ = plan_seq_;
     }
   }
 
@@ -444,7 +439,6 @@ private:
     has_goal_ = false;
     has_goal_pose_ = false;
     planning_in_progress_ = false;
-    ++plan_seq_;
 
     const auto stamp = now();
     const std::string resolved_frame =
@@ -616,29 +610,6 @@ private:
           continue;
         }
         if (!isOccupiedCell(n)) {
-          return true;
-        }
-      }
-    }
-    return false;
-  }
-
-  bool hasSameLevelNeighborWithOccupiedBelow(const GridIndex & idx) const
-  {
-    for (int dx = -1; dx <= 1; ++dx) {
-      for (int dy = -1; dy <= 1; ++dy) {
-        if (dx == 0 && dy == 0) {
-          continue;
-        }
-        const GridIndex n{idx.x + dx, idx.y + dy, idx.z};
-        if (!isInsideMetricBounds(n)) {
-          continue;
-        }
-        const GridIndex n_below{n.x, n.y, n.z - 1};
-        if (!isInsideMetricBounds(n_below)) {
-          continue;
-        }
-        if (isOccupiedCell(n_below)) {
           return true;
         }
       }
@@ -1480,8 +1451,6 @@ private:
   bool has_goal_;
   bool has_goal_pose_{false};
   bool planning_in_progress_;
-  std::uint64_t plan_seq_;
-  std::uint64_t last_success_seq_;
   geometry_msgs::msg::PointStamped start_point_;
   geometry_msgs::msg::PointStamped goal_point_;
   geometry_msgs::msg::PoseStamped goal_pose_;

@@ -1,7 +1,6 @@
 add_library(bspline_opt STATIC
     src/uniform_bspline.cpp
     src/bspline_optimizer.cpp
-    src/gradient_descent_optimizer.cpp
 )
 
 target_include_directories(bspline_opt PUBLIC

@@ -1,5 +1,4 @@
 #include "bspline_opt/bspline_optimizer.h"
-#include "bspline_opt/gradient_descent_optimizer.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>

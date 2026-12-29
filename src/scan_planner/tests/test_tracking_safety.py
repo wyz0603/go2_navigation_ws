@@ -43,7 +43,7 @@ def main():
             'start_navigation_topic': '/jie/start_navigation', 'stop_navigation_topic': '/jie/stop_navigation',
             'controller_active_topic': '/jie/controller_active', 'cmd_vel_topic': '/cmd_vel_nav_requested',
             'map_frame': 'world', 'base_frame': 'base', 'robot_center_offset_x': '0.0',
-            'enable_tracking_debug_view': 'false', 'enable_lateral_motion': 'false',
+            'enable_lateral_motion': 'false',
             'lookahead_distance': '1.8', 'linear_gain': '1.8', 'heading_gain': '1.2',
             'cross_track_angular_gain': '0.5', 'max_linear_speed': '0.6', 'max_angular_speed': '0.6',
             'goal_position_tolerance': '0.12', 'goal_yaw_tolerance': '0.2'}),

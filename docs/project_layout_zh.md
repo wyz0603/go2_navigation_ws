@@ -12,9 +12,9 @@ go2_navigation_ws/
 │   ├── go2_rl_interfaces/ 控制消息接口
 │   ├── jie_octomap/       PCD 导入、地图包管理与查看 GUI 工具
 │   ├── jie_map_msgs/      jie_3d_nav 地图消息
-│   ├── octo_planner/      jie_3d_nav 三维 A*、路径平滑与 D1 路径跟踪
-│   ├── scan_planner/      SCAN B 样条局部避障与碰撞检查
-│   └── robot_sim_worlds/  Gazebo 场景
+│   ├── octo_planner/      jie_3d_nav 三维 A*、路径平滑与 D1 路径跟踪（无 OpenCV 依赖）
+│   ├── scan_planner/      SCAN B 样条局部避障与碰撞检查（无 Boost / ROS 1 兼容头依赖）
+│   └── robot_sim_worlds/  Go2 建筑与基础测试 Gazebo 场景
 ├── tools/                 场景导出与 PCD 地图生成
 └── docs/                  构建、启动与地图说明
 ```
@@ -59,7 +59,7 @@ source tools/setup_workspace.sh
 ros2 launch go2_bringup sim.launch.py navigation:=true
 ```
 
-全部 C++ 包在未显式指定构建类型时默认使用 `Release` 模式，不包含冗余调试符号。
+全部 C++ 包在未显式指定构建类型时默认使用 `Release` 模式，不包含冗余调试符号。`robot_sim_worlds` 仅保留 `building_obstacles.sdf`、`building_accessible.sdf`、`building.sdf`、`empty.sdf`、`stairs.sdf` 及配套 `Building` 模型。
 
 三层坡道使用 `ros2 launch go2_bringup accessible.launch.py`。
 

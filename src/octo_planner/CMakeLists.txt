@@ -14,7 +14,6 @@ find_package(geometry_msgs REQUIRED)
 find_package(jie_map_msgs REQUIRED)
 find_package(nav_msgs REQUIRED)
 find_package(octomap_msgs REQUIRED)
-find_package(OpenCV REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(sensor_msgs REQUIRED)
 find_package(std_msgs REQUIRED)
@@ -30,10 +29,8 @@ ament_target_dependencies(jie_path_node
 target_link_libraries(jie_path_node octomap)
 
 add_executable(go2_path_follower src/d1_controller.cpp)
-target_include_directories(go2_path_follower PRIVATE ${OpenCV_INCLUDE_DIRS})
 ament_target_dependencies(go2_path_follower
   geometry_msgs nav_msgs rclcpp std_msgs tf2 tf2_geometry_msgs tf2_ros visualization_msgs)
-target_link_libraries(go2_path_follower ${OpenCV_LIBS})
 
 install(TARGETS jie_path_node go2_path_follower
   DESTINATION lib/${PROJECT_NAME})
